@@ -157,7 +157,7 @@ a new key in that terminal. Then send the versioned Java example:
 curl --fail-with-body --request POST 'http://127.0.0.1:8081/internal/v1/runs' \
   --header 'Content-Type: application/json' \
   --header "X-CodeLobby-Internal-Key: $CODELOBBY_INTERNAL_KEY" \
-  --data-binary @docs/api/examples/run-request.json
+  --data-binary @docs/api/examples/run-isolated-request.json
 ```
 
 Expected: HTTP 200, `result.status` equal to `ACCEPTED`, and every declared public case passed.
@@ -446,11 +446,11 @@ fi
 curl -sS -i http://127.0.0.1:8081/internal/v1/runs \
   -H 'Content-Type: application/json' -H 'Accept: application/json' \
   -H "X-CodeLobby-Internal-Key: $CODELOBBY_INTERNAL_KEY" \
-  --data-binary @docs/api/examples/run-request.json
+  --data-binary @docs/api/examples/run-isolated-request.json
 curl -sS -i http://127.0.0.1:8081/internal/v1/evaluation-jobs \
   -H 'Content-Type: application/json' -H 'Accept: application/json' \
   -H "X-CodeLobby-Internal-Key: $CODELOBBY_INTERNAL_KEY" \
-  --data-binary @docs/api/examples/submit-request.json
+  --data-binary @docs/api/examples/submit-isolated-request.json
 curl -sS http://127.0.0.1:8081/internal/v1/evaluation-jobs/submission-001 \
   -H 'Accept: application/json' \
   -H "X-CodeLobby-Internal-Key: $CODELOBBY_INTERNAL_KEY"
@@ -492,8 +492,8 @@ These responses are internal, do not forward them unfiltered to participants.
    backend's results database or ranking store.
 
 The complete payloads are already supplied in
-[the Run example](api/examples/run-request.json) and
-[the Submit example](api/examples/submit-request.json). These are full valid
+[the Run example](api/examples/run-isolated-request.json) and
+[the Submit example](api/examples/submit-isolated-request.json). These are full valid
 requests, not fixed task signatures. Use your own authoritative task data.
 
 | Submit field | Backend must supply |

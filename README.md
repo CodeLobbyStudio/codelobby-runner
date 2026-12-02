@@ -62,6 +62,15 @@ Follow the [local setup guide](docs/LOCAL_SETUP.md) for macOS, Linux or Windows 
 Backend and frontend owners can follow the [integration handoff](docs/LOCAL_SETUP.md#integration-handoff-backend-and-frontend) for payload ownership, job polling, participant-safe responses and the joint test plan.
 The guide distinguishes configured environments from those actually verified.
 
+## Grading isolation update
+
+Production Run/Submit now use JAVA_METHOD with host-only test generation and
+external comparison. Follow [isolated grading and migration](docs/ISOLATED_GRADING.md)
+and use docs/api/examples/run-isolated-request.json or submit-isolated-request.json.
+Legacy JAVA_MAIN/report examples remain regression fixtures and are rejected by
+production adapters. Both Run and Submit require the existing private artifact key
+for cleanup verification. No engine image update is required.
+
 ## Current scope
 
 The service provides HTTP health and `POST /internal/v1/runs`, strict request

@@ -242,6 +242,11 @@ final class EvaluationRequestValidator {
         if (path == null || path.isEmpty() || path.length() > MAX_PATH_LENGTH) {
             throw invalidFiles();
         }
+        // These files are inserted by the isolated grader, outside the submitted manifest.
+        if (path.equalsIgnoreCase("codelobby/testing/Cases.java")
+                || path.equalsIgnoreCase("codelobby/internal/MethodMain.java")) {
+            throw invalidFiles();
+        }
         for (String segment : path.split("/", -1)) {
             String upper = segment.toUpperCase(Locale.ROOT);
             String basename = upper.split("\\.", -1)[0];

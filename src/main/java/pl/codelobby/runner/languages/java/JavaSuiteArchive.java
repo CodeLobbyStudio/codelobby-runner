@@ -1,5 +1,8 @@
 package pl.codelobby.runner.languages.java;
 
+import pl.codelobby.runner.model.FileType;
+import pl.codelobby.runner.model.TestVisibility;
+
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
@@ -8,17 +11,16 @@ import java.util.regex.Pattern;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipOutputStream;
 
-import pl.codelobby.runner.model.FileType;
-import pl.codelobby.runner.model.TestVisibility;
-
 /** Creates the in-memory Judge0 multi-file payload for one validated Java suite. */
 public final class JavaSuiteArchive {
 
     private static final Pattern SOURCE_PATH =
-            Pattern.compile("(?:[A-Za-z0-9_-][A-Za-z0-9_.-]*/)*[A-Za-z0-9_-][A-Za-z0-9_.-]*\\.java");
+            Pattern.compile(
+                    "(?:[A-Za-z0-9_-][A-Za-z0-9_.-]*/)*[A-Za-z0-9_-][A-Za-z0-9_.-]*\\.java");
     private static final Pattern MAIN_CLASS =
             Pattern.compile("[A-Za-z_$][A-Za-z0-9_$]*(\\.[A-Za-z_$][A-Za-z0-9_$]*)*");
-    private static final String COMPILE = """
+    private static final String COMPILE =
+            """
             #!/bin/bash
             # CODELOBBY_BUILD_LIMITS %d %d
             set -euo pipefail
@@ -28,7 +30,8 @@ public final class JavaSuiteArchive {
             exec /usr/local/bin/java-with-budget.sh compiler .codelobby/CompileSuite.java \\
                 '%s' %d "${sources[@]}"
             """;
-    private static final String RUN = """
+    private static final String RUN =
+            """
             #!/bin/bash
             set -euo pipefail
             export CODELOBBY_REPORT_PATH="$PWD/.codelobby/report.ndjson"
@@ -45,18 +48,49 @@ public final class JavaSuiteArchive {
     }
 
     /** Explicit Submit path keeps hidden sources out of the public Run archive API. */
-    public byte[] createSubmit(JavaSuitePlan plan, TestVisibility visibility,
-            int compilationCpuMs, int compilationWallMs) {
+    public byte[] createSubmit(
+            JavaSuitePlan plan,
+            TestVisibility visibility,
+            int compilationCpuMs,
+            int compilationWallMs) {
         if (visibility == null) {
             throw new IllegalArgumentException("Suite visibility is required");
         }
-        return create(plan, compilationCpuMs, compilationWallMs,
+        return create(
+                plan,
+                compilationCpuMs,
+                compilationWallMs,
                 visibility == TestVisibility.PUBLIC ? FileType.VISIBLE_TEST : FileType.HIDDEN_TEST);
     }
 
-    private byte[] create(JavaSuitePlan plan, int compilationCpuMs, int compilationWallMs, FileType testType) {
-        if (compilationCpuMs < 1 || compilationCpuMs > 10_000
-                || compilationWallMs < 1 || compilationWallMs > 20_000) {
+    private byte[] create(
+            JavaSuitePlan plan, int compilationCpuMs, int compilationWallMs, FileType testType) {
+        return create(plan, compilationCpuMs, compilationWallMs, testType, java.util.Map.of());
+    }
+
+    byte[] isolated(JavaSuitePlan plan, int cpu, int wall, byte[] input) {
+        byte[] wire;
+        try (var source = codelobby.protocol.Wire.class.getResourceAsStream("Wire.class")) {
+            wire = source.readAllBytes();
+        } catch (IOException failure) {
+            throw new IllegalStateException("Protocol unavailable");
+        }
+        var extra = new java.util.HashMap<String, byte[]>();
+        extra.put(".codelobby/classes/codelobby/protocol/Wire.class", wire);
+        if (input != null) extra.put(".codelobby/input.bin", input);
+        return create(plan, cpu, wall, FileType.VISIBLE_TEST, extra);
+    }
+
+    private byte[] create(
+            JavaSuitePlan plan,
+            int compilationCpuMs,
+            int compilationWallMs,
+            FileType testType,
+            java.util.Map<String, byte[]> extra) {
+        if (compilationCpuMs < 1
+                || compilationCpuMs > 10_000
+                || compilationWallMs < 1
+                || compilationWallMs > 20_000) {
             throw new IllegalArgumentException("Invalid Java compilation budget");
         }
         if (!MAIN_CLASS.matcher(plan.mainClass()).matches() || plan.files().isEmpty()) {
@@ -68,10 +102,18 @@ public final class JavaSuiteArchive {
         var hostSources = new StringBuilder();
         int hostCount = 0;
         try (var zip = new ZipOutputStream(bytes, StandardCharsets.UTF_8)) {
+            for (var entry : extra.entrySet()) {
+                var name = new ZipEntry(entry.getKey());
+                name.setTimeLocal(LocalDateTime.of(2000, 1, 1, 0, 0));
+                zip.putNextEntry(name);
+                zip.write(entry.getValue());
+                zip.closeEntry();
+            }
             for (var file : plan.files()) {
                 if (!SOURCE_PATH.matcher(file.path()).matches()
-                        || (file.type() != FileType.EDITABLE && file.type() != FileType.READ_ONLY
-                            && file.type() != testType)) {
+                        || (file.type() != FileType.EDITABLE
+                                && file.type() != FileType.READ_ONLY
+                                && file.type() != testType)) {
                     throw new IllegalArgumentException("Invalid Java suite archive source");
                 }
                 String entry = "sources/" + file.path();
@@ -87,8 +129,15 @@ public final class JavaSuiteArchive {
                 throw new IllegalArgumentException("Java suite requires host test sources");
             }
             writeEntry(zip, ".codelobby/CompileSuite.java", compilerDriver());
-            writeEntry(zip, "compile", COMPILE.formatted(compilationCpuMs, compilationWallMs,
-                    hostSources.toString() + sources, plan.mainClass(), hostCount));
+            writeEntry(
+                    zip,
+                    "compile",
+                    COMPILE.formatted(
+                            compilationCpuMs,
+                            compilationWallMs,
+                            hostSources.toString() + sources,
+                            plan.mainClass(),
+                            hostCount));
             writeEntry(zip, "run", RUN.formatted(plan.mainClass()));
         } catch (IOException exception) {
             // ZIP errors can include entry names. Keep them out of runner diagnostics.
@@ -106,7 +155,8 @@ public final class JavaSuiteArchive {
         }
     }
 
-    private static void writeEntry(ZipOutputStream zip, String name, String content) throws IOException {
+    private static void writeEntry(ZipOutputStream zip, String name, String content)
+            throws IOException {
         var entry = new ZipEntry(name);
         entry.setTimeLocal(LocalDateTime.of(2000, 1, 1, 0, 0));
         zip.putNextEntry(entry);

@@ -132,7 +132,10 @@ final class EvaluationRequestValidator {
             boolean validProfile = switch (request.language()) {
                 case JAVA -> suite.execution() instanceof JavaExecution execution
                         && execution.mainClass() != null && execution.mainClass().length() <= MAX_PATH_LENGTH
-                        && JAVA_CLASS.matcher(execution.mainClass()).matches();
+                        && JAVA_CLASS.matcher(execution.mainClass()).matches()
+                        || suite.execution() instanceof pl.codelobby.runner.model.JavaMethodExecution isolated
+                        && isolated.mainClass() != null && isolated.mainClass().length() <= MAX_PATH_LENGTH
+                        && JAVA_CLASS.matcher(isolated.mainClass()).matches();
                 case CPP -> suite.execution() instanceof CppExecution execution
                         && validEntryPath(suite, execution.mainSourcePath(), ".cpp");
                 case PYTHON -> suite.execution() instanceof PythonExecution execution

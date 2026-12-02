@@ -1,0 +1,59 @@
+{
+  "requestId": "run-001",
+  "taskVersionId": "task-v2",
+  "language": "JAVA",
+  "taskFiles": [
+    {
+      "path": "src/Solution.java",
+      "type": "EDITABLE",
+      "content": "public class Solution {\n    public static int countVowels(String text) { return 0; }\n}\n"
+    },
+    {
+      "path": "src/Helpers.java",
+      "type": "READ_ONLY",
+      "content": "public class Helpers {\n    public static int count(String text) {\n        int n = 0;\n        for (char c : text.toCharArray()) if (\"aeiou\".indexOf(c) >= 0) n++;\n        return n;\n    }\n}\n"
+    },
+    {
+      "path": "tests/PublicTests.java",
+      "type": "VISIBLE_TEST",
+      "content": "import codelobby.testing.Cases;\npublic class PublicTests { public static void main(String[] args) throws Exception {\ntry(var tests=new Cases()) {\ntests.equal(\"public-1\", 3, \"codelobby\");\n}\n}}\n"
+    }
+  ],
+  "submissionFiles": [
+    {
+      "path": "src/Solution.java",
+      "content": "public class Solution { public static int countVowels(String text) { int n=0; for(char c:text.toCharArray()) if(\"aeiou\".indexOf(c)>=0) n++; return n; } }"
+    }
+  ],
+  "testSuites": [
+    {
+      "suiteId": "public-suite",
+      "visibility": "PUBLIC",
+      "testFilePaths": [
+        "tests/PublicTests.java"
+      ],
+      "execution": {
+        "profile": "JAVA_METHOD",
+        "mainClass": "PublicTests",
+        "method": {
+          "className": "Solution",
+          "methodName": "countVowels",
+          "parameterTypes": [
+            "String"
+          ],
+          "returnType": "int"
+        }
+      },
+      "cases": [
+        {
+          "testId": "public-1"
+        }
+      ]
+    }
+  ],
+  "limits": {
+    "cpuTimeMs": 2000,
+    "wallTimeMs": 5000,
+    "memoryLimitBytes": 128000000
+  }
+}

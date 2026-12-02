@@ -11,8 +11,10 @@ import java.util.zip.ZipOutputStream;
 /** Restores verified class bytes through Judge0 project extraction, without a compiler phase. */
 public final class JavaCompiledSuiteArchive {
 
-    private static final Pattern MAIN_CLASS = Pattern.compile("[A-Za-z_$][A-Za-z0-9_$]*(\\.[A-Za-z_$][A-Za-z0-9_$]*)*");
-    private static final String RUN = """
+    private static final Pattern MAIN_CLASS =
+            Pattern.compile("[A-Za-z_$][A-Za-z0-9_$]*(\\.[A-Za-z_$][A-Za-z0-9_$]*)*");
+    private static final String RUN =
+            """
             #!/bin/bash
             set -euo pipefail
             export CODELOBBY_REPORT_PATH="$PWD/.codelobby/report.ndjson"
@@ -21,13 +23,20 @@ public final class JavaCompiledSuiteArchive {
             """;
 
     public byte[] create(JavaCompiledArtifacts artifacts, String mainClass) {
-        if (artifacts == null || mainClass == null || mainClass.length() > 240
+        return create(artifacts, mainClass, null);
+    }
+
+    byte[] create(JavaCompiledArtifacts artifacts, String mainClass, byte[] input) {
+        if (artifacts == null
+                || mainClass == null
+                || mainClass.length() > 240
                 || !MAIN_CLASS.matcher(mainClass).matches()
                 || !artifacts.contains(mainClass.replace('.', '/') + ".class")) {
             throw new IllegalArgumentException("Invalid compiled Java suite entry point");
         }
         var bytes = new ByteArrayOutputStream();
         try (var zip = new ZipOutputStream(bytes, StandardCharsets.UTF_8)) {
+            if (input != null) write(zip, ".codelobby/input.bin", input);
             for (var entry : artifacts.copyClasses().entrySet()) {
                 write(zip, ".codelobby/classes/" + entry.getKey(), entry.getValue());
             }

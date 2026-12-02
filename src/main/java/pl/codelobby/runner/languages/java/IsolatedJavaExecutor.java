@@ -333,7 +333,7 @@ public final class IsolatedJavaExecutor implements EvaluationExecutor {
     private Execution execute(byte[] archive, ExecutionLimits limits, State state) {
         var token = client.submitProject(archive, limits, state.left());
         try {
-            var engine = client.awaitResult(token, state.left());
+            var engine = client.awaitResultMetadata(token, state.left());
             var report = client.getSuiteReport(token, state.left());
             if (!token.equals(engine.token())
                     || !engine.status().finished()

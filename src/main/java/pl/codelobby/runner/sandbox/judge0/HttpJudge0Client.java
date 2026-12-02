@@ -37,6 +37,7 @@ public final class HttpJudge0Client implements Judge0Client {
     private static final int MAX_RESULT_RESPONSE_BYTES = 300000;
     private static final String RESULT_FIELDS = "token,status,stdout,stderr,compile_output,message,"
             + "time,wall_time,memory,exit_code,exit_signal";
+    private static final String METADATA_FIELDS = "token,status,time,wall_time,memory,exit_code,exit_signal";
     private final HttpClient http;
     private final Judge0Properties properties;
     private final JsonMapper mapper = JsonMapper.builder()
@@ -173,13 +174,22 @@ public final class HttpJudge0Client implements Judge0Client {
 
     @Override
     public Judge0Result awaitResult(Judge0SubmissionToken token, Duration timeout) {
+        return awaitResult(token, timeout, true);
+    }
+
+    @Override
+    public Judge0Result awaitResultMetadata(Judge0SubmissionToken token, Duration timeout) {
+        return awaitResult(token, timeout, false);
+    }
+
+    private Judge0Result awaitResult(Judge0SubmissionToken token, Duration timeout, boolean diagnostics) {
         Objects.requireNonNull(token, "token");
         long started = System.nanoTime();
         long budget = nanos(boundedTimeout(timeout, properties.resultTimeout()));
         while (true) {
             long remaining = remaining(started, budget, token);
             var queryTimeout = Duration.ofNanos(Math.min(nanos(properties.requestTimeout()), remaining));
-            var result = getSubmission(token, queryTimeout);
+            var result = getSubmission(token, queryTimeout, diagnostics);
             remaining = remaining(started, budget, token);
             if (result.status().finished()) {
                 return result;
@@ -194,13 +204,17 @@ public final class HttpJudge0Client implements Judge0Client {
     }
 
     private Judge0Result getSubmission(Judge0SubmissionToken token, Duration timeout) {
+        return getSubmission(token, timeout, true);
+    }
+
+    private Judge0Result getSubmission(Judge0SubmissionToken token, Duration timeout, boolean diagnostics) {
         Objects.requireNonNull(token, "token");
         var request = HttpRequest.newBuilder(properties.baseUrl().resolve("/submissions/" + token.value()
-                        + "?base64_encoded=true&fields=" + RESULT_FIELDS))
+                        + "?base64_encoded=true&fields=" + (diagnostics ? RESULT_FIELDS : METADATA_FIELDS)))
                 .timeout(timeout)
                 .header("Accept", "application/json")
                 .GET().build();
-        var root = exchange(request, 200, MAX_RESULT_RESPONSE_BYTES, token, timeout);
+        var root = exchange(request, 200, diagnostics ? MAX_RESULT_RESPONSE_BYTES : 16_384, token, timeout);
         try {
             var returnedToken = root.get("token");
             if (returnedToken == null || !returnedToken.isString() || !returnedToken.asString().equals(token.value())) {
@@ -219,8 +233,10 @@ public final class HttpJudge0Client implements Judge0Client {
                 throw new Judge0ClientException(Reason.ENGINE_ERROR, token);
             }
             return new Judge0Result(token, status,
-                    decode(root.get("stdout"), 65536), decode(root.get("stderr"), 65536),
-                    decode(root.get("compile_output"), 65536), decode(root.get("message"), 4096),
+                    diagnostics ? decode(root.get("stdout"), 65536) : null,
+                    diagnostics ? decode(root.get("stderr"), 65536) : null,
+                    diagnostics ? decode(root.get("compile_output"), 65536) : null,
+                    diagnostics ? decode(root.get("message"), 4096) : null,
                     milliseconds(root.get("time")), milliseconds(root.get("wall_time")),
                     memoryBytes(root.get("memory")), integer(root.get("exit_code")), integer(root.get("exit_signal")));
         } catch (IllegalArgumentException | ArithmeticException exception) {

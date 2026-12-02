@@ -131,6 +131,39 @@ class HttpJudge0PollingTests {
         assertThat(requestLines).allMatch(line -> line.startsWith("GET "));
     }
 
+    @Test
+    void metadataPollingNeverRequestsLargeParticipantControlledDiagnostics() {
+        response = exchange -> {
+            var body = result(requests.get() == 1 ? 2 : 3);
+            if (exchange.getRequestURI().getQuery().contains("stdout")) {
+                body.put("stdout", encode("x".repeat(1_000_000)));
+            }
+            body.put("time", "0.125");
+            body.put("wall_time", "0.250");
+            body.put("memory", 125000);
+            body.put("exit_code", 0);
+            reply(exchange, 200, body.toString());
+        };
+        var value = client(Duration.ofSeconds(2), Duration.ofMillis(40))
+                .awaitResultMetadata(TOKEN, Duration.ofSeconds(2));
+        assertThat(value.status()).isEqualTo(Judge0Status.ACCEPTED);
+        assertThat(value.cpuTimeMs()).isEqualTo(125.0);
+        assertThat(value.stdout()).isNull();
+        assertThat(value.stderr()).isNull();
+        assertThat(value.compileOutput()).isNull();
+        assertThat(requests).hasValue(2);
+        assertThat(requestLines).allMatch(line -> line.endsWith(
+                "fields=token,status,time,wall_time,memory,exit_code,exit_signal"));
+    }
+
+    @Test
+    void metadataPollingStillBoundsMalformedEngineResponsesAndRetainsToken() {
+        response = exchange -> reply(exchange, 200, " ".repeat(16_385));
+        assertFailure(Reason.INVALID_RESPONSE,
+                () -> client(Duration.ofSeconds(2), Duration.ofMillis(40))
+                        .awaitResultMetadata(TOKEN, Duration.ofSeconds(2)));
+    }
+
     @ParameterizedTest
     @ValueSource(ints = {1, 2})
     void singleQueryCanReturnPendingStateAndUnavailableMeasurements(int id) {

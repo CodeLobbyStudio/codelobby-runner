@@ -4,7 +4,7 @@ import org.junit.jupiter.api.Test;
 import org.springframework.boot.test.context.runner.ApplicationContextRunner;
 import pl.codelobby.runner.core.AsyncSubmitCoordinator;
 import pl.codelobby.runner.core.EvaluationExecutor;
-import pl.codelobby.runner.languages.java.JavaSubmitEvaluationExecutor;
+import pl.codelobby.runner.languages.java.IsolatedJavaExecutor;
 import pl.codelobby.runner.sandbox.judge0.Judge0Configuration;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -29,7 +29,7 @@ class SubmitPropertiesTests {
                 .run(application -> {
                     assertThat(application).hasNotFailed().hasSingleBean(EvaluationExecutor.class)
                             .hasSingleBean(AsyncSubmitCoordinator.class);
-                    assertThat(application.getBean(EvaluationExecutor.class)).isInstanceOf(JavaSubmitEvaluationExecutor.class);
+                    assertThat(application.getBean(EvaluationExecutor.class)).isInstanceOf(IsolatedJavaExecutor.class);
                 });
     }
 

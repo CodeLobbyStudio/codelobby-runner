@@ -43,6 +43,18 @@ class RunConfigurationTests {
     }
 
     @Test
+    void productionAdapterRejectsLegacyReportsWithoutContactingTheEngine() throws Exception {
+        var request = JsonMapper.builder().build()
+                .readValue(Path.of("docs/api/examples/run-request.json").toFile(), RunRequest.class);
+        contextRunner.run(context -> {
+            assertThatThrownBy(() -> context.getBean(SubmissionExecutor.class).execute(request))
+                    .isInstanceOf(pl.codelobby.runner.core.RequestValidationException.class)
+                    .hasMessageContaining("ISOLATED_TESTS_REQUIRED");
+            verifyNoInteractions(context.getBean(Judge0Client.class));
+        });
+    }
+
+    @Test
     void bindsWaitingLimitFromDeploymentProperty() {
         contextRunner.withPropertyValues("runner.execution.max-pending=20").run(context -> {
             assertThat(context).hasNotFailed();

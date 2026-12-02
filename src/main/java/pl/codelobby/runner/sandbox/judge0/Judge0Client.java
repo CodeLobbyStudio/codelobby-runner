@@ -18,6 +18,11 @@ public interface Judge0Client {
 
     Judge0Result awaitResult(Judge0SubmissionToken token, Duration timeout);
 
+    /** Poll trusted exit and resource metadata without fetching participant-controlled diagnostics. */
+    default Judge0Result awaitResultMetadata(Judge0SubmissionToken token, Duration timeout) {
+        return awaitResult(token, timeout);
+    }
+
     /** One query, possibly returning a queued or processing state. */
     Judge0Result getSubmission(Judge0SubmissionToken token);
 

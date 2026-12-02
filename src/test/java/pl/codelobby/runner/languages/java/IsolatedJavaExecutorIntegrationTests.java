@@ -65,7 +65,10 @@ public class Solution {
                             CORRECT,
                             FORGE,
                             "public class Solution { public static int countVowels(String s) {"
-                                    + " return 0; } }")) {
+                                    + " return 0; } }",
+                            "public class Solution { public static int countVowels(String s) {"
+                                    + " System.out.print(\"x\".repeat(300000)); return 0; } }",
+                            CORRECT)) {
                 var request = request(code, hiddenId, hiddenInput);
                 var result = executor.submit(request, Duration.ofSeconds(180));
                 assertEquals(GradingIntegrity.EXTERNAL_COMPARISON, result.gradingIntegrity());

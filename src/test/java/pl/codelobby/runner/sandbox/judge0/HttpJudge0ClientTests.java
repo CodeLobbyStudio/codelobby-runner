@@ -125,6 +125,23 @@ class HttpJudge0ClientTests {
         assertThat(requests).hasValue(1);
     }
 
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void appliesLargerFileBudgetOnlyToTheHostGenerator(boolean hostGenerator) throws Exception {
+        var timeout = Duration.ofSeconds(2);
+        var configured = new HttpJudge0Client(http, properties(timeout), true);
+        var archive = new byte[] {1};
+        var limits = new ExecutionLimits(2000, 5000, 128000000);
+        if (hostGenerator) {
+            configured.submitHostProject(archive, limits, timeout);
+        } else {
+            configured.submitProject(archive, limits, timeout);
+        }
+        var json = mapper.readTree(captured.get(2, TimeUnit.SECONDS).body());
+        assertThat(json.has("max_file_size")).isEqualTo(hostGenerator);
+        if (hostGenerator) assertThat(json.get("max_file_size").asInt()).isEqualTo(4096);
+    }
+
     @Test
     void readsExternalCompilationMeasurementsAlongsideTheSeparateReport() {
         response = exchange -> reply(exchange, 200, "application/json",

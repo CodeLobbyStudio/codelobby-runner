@@ -1,0 +1,8 @@
+# Use on a dedicated engine and reserve the selected physical core on the host.
+services:
+  workers:
+    command: ["/bin/bash", "/usr/local/bin/start-speed-worker.sh"]
+    environment:
+      CODELOBBY_SPEED_CPU: ${CODELOBBY_SPEED_CPU:?Set a dedicated logical CPU for the ranking engine}
+    volumes:
+      - ./image/start-speed-worker.sh:/usr/local/bin/start-speed-worker.sh:ro

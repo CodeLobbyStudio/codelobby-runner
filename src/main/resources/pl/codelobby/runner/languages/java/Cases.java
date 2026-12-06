@@ -24,7 +24,7 @@ public final class Cases implements AutoCloseable {
     }
 
     public void equal(String id, Object expected, Object... arguments) throws IOException {
-        if (++count > 50
+        if (++count > 200
                 || id == null
                 || !id.matches("[A-Za-z0-9][A-Za-z0-9._:-]{0,127}")
                 || arguments.length > 8) throw new IOException("Invalid case");

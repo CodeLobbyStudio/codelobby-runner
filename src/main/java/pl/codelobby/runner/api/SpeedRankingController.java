@@ -1,0 +1,61 @@
+package pl.codelobby.runner.api;
+
+import jakarta.servlet.http.HttpServletRequest;
+import org.springframework.beans.factory.annotation.Qualifier;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+import org.springframework.http.MediaType;
+import org.springframework.http.ResponseEntity;
+import org.springframework.web.HttpMediaTypeNotSupportedException;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RestController;
+import pl.codelobby.runner.core.EvaluationExecutor;
+import pl.codelobby.runner.core.ExecutionQueue;
+import pl.codelobby.runner.core.ExecutionUnavailableException;
+import pl.codelobby.runner.languages.java.IsolatedJavaExecutor;
+import pl.codelobby.runner.model.SpeedRankingRequest;
+import pl.codelobby.runner.model.SubmitRequest;
+
+import java.io.IOException;
+import java.time.Duration;
+import java.util.Map;
+
+@RestController
+@ConditionalOnProperty(name = {"runner.submit.enabled", "runner.speed-ranking.enabled"}, havingValue = "true")
+final class SpeedRankingController {
+    private final InternalJsonRequestReader reader = new InternalJsonRequestReader();
+    private final SpeedRankingJobs jobs;
+    private final ExecutionQueue queue;
+    private final IsolatedJavaExecutor executor;
+
+    SpeedRankingController(ExecutionQueue queue, @Qualifier("submitExecutor") EvaluationExecutor executor,
+            SpeedRankingJobs jobs) {
+        if (!(executor instanceof IsolatedJavaExecutor isolated)) throw new ExecutionUnavailableException();
+        this.queue = queue;
+        this.executor = isolated;
+        this.jobs = jobs;
+    }
+
+    @PostMapping(path = "/internal/v1/speed-ranking/freeze", consumes = MediaType.APPLICATION_JSON_VALUE)
+    ResponseEntity<Map<String, String>> freeze(HttpServletRequest request)
+            throws IOException, HttpMediaTypeNotSupportedException {
+        var input = reader.read(request, SubmitRequest.class);
+        var snapshots = queue.execute(Duration.ofSeconds(75), left -> executor.freeze(input, left));
+        return ResponseEntity.ok().header("Cache-Control", "no-store").body(snapshots);
+    }
+
+    @PostMapping(path = "/internal/v1/speed-ranking/jobs", consumes = MediaType.APPLICATION_JSON_VALUE)
+    ResponseEntity<SpeedRankingJobs.Job> start(HttpServletRequest request)
+            throws IOException, HttpMediaTypeNotSupportedException {
+        var input = reader.read(request, SpeedRankingRequest.class, InternalJsonRequestReader.RANKING_REQUEST_BYTES);
+        var job = jobs.start(input, executor);
+        return ResponseEntity.status(job.result() == null ? 202 : 200)
+                .header("Cache-Control", "no-store").body(job);
+    }
+
+    @GetMapping("/internal/v1/speed-ranking/jobs/{id}")
+    ResponseEntity<SpeedRankingJobs.Job> status(@PathVariable String id) {
+        return ResponseEntity.ok().header("Cache-Control", "no-store").body(jobs.status(id));
+    }
+}

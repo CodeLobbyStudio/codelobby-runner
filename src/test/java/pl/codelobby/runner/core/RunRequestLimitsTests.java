@@ -106,7 +106,7 @@ class RunRequestLimitsTests {
     @ValueSource(strings = {"a", "ą", "😀"})
     void measuresEachOriginalAndOverrideInUtf8Bytes(String character) {
         int bytes = character.getBytes(java.nio.charset.StandardCharsets.UTF_8).length;
-        String atLimit = character.repeat(131072 / bytes);
+        String atLimit = character.repeat(262144 / bytes);
         var files = new ArrayList<>(base.taskFiles());
         files.set(0, new TaskFile(files.getFirst().path(), FileType.EDITABLE, atLimit));
         assertThatCode(() -> validator.validate(request(files, List.of(), base.testSuites())))
@@ -127,12 +127,12 @@ class RunRequestLimitsTests {
     void checksEffectiveProjectSizeAfterOverlayWithoutDoubleCounting() {
         var files = projectFiles(9);
         failure(request(files, List.of(), base.testSuites()), ValidationErrorCode.PAYLOAD_TOO_LARGE);
-        // Nine full files minus one cleared starter equals exactly 1048576 bytes.
+        // Nine full files minus one cleared starter equals exactly 2097152 bytes.
         var reduced = request(files, List.of(new SubmissionFile("src/F0.java", "")), base.testSuites());
         assertThatCode(() -> validator.validate(reduced)).doesNotThrowAnyException();
         var eight = projectFiles(8);
         assertThatCode(() -> validator.validate(request(eight,
-                List.of(new SubmissionFile("src/F0.java", "x".repeat(131072))), base.testSuites())))
+                List.of(new SubmissionFile("src/F0.java", "x".repeat(262144))), base.testSuites())))
                 .doesNotThrowAnyException();
         eight.add(new TaskFile("src/Extra.java", FileType.EDITABLE, ""));
         failure(request(eight, List.of(new SubmissionFile("src/Extra.java", "x")), base.testSuites()),
@@ -142,7 +142,7 @@ class RunRequestLimitsTests {
     @Test
     void enforcesTotalCasesAcrossSuites() {
         var first = base.testSuites().getFirst();
-        var cases = IntStream.range(0, 50).mapToObj(i -> new TestCaseDefinition("case-" + i)).toList();
+        var cases = IntStream.range(0, 200).mapToObj(i -> new TestCaseDefinition("case-" + i)).toList();
         var atLimit = new TestSuite(first.suiteId(), first.visibility(), first.testFilePaths(), first.execution(), cases);
         assertThatCode(() -> validator.validate(request(base.taskFiles(), List.of(), List.of(atLimit))))
                 .doesNotThrowAnyException();
@@ -193,7 +193,7 @@ class RunRequestLimitsTests {
     private List<TaskFile> projectFiles(int count) {
         var files = new ArrayList<TaskFile>();
         for (int i = 0; i < count; i++) {
-            files.add(new TaskFile("src/F" + i + ".java", FileType.EDITABLE, "x".repeat(131072)));
+            files.add(new TaskFile("src/F" + i + ".java", FileType.EDITABLE, "x".repeat(262144)));
         }
         files.add(new TaskFile("tests/PublicTests.java", FileType.VISIBLE_TEST, ""));
         return files;

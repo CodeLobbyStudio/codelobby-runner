@@ -1,0 +1,5 @@
+# Local opt-in with the pinned image and the larger report adapter.
+services:
+  workers:
+    volumes:
+      - ./image/read-suite-report.rb:/usr/local/bin/read-suite-report.rb:ro

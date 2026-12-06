@@ -31,7 +31,7 @@ public final class MethodMain {
                     || method.getReturnType() != Wire.type(result))
                 throw new IOException("Invalid method");
             int count = in.readInt();
-            if (count < 1 || count > 50) throw new IOException("Invalid count");
+            if (count < 1 || count > 200) throw new IOException("Invalid count");
             out.writeUTF("CL-OUTPUT-1");
             for (int index = 0; index < count; index++) {
                 Object[] values = new Object[parameters];

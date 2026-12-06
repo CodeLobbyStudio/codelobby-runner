@@ -22,7 +22,8 @@ public record Benchmark(
         boolean valid = switch (state) {
             case SUCCEEDED -> reason == null && metrics != null;
             case NOT_REQUESTED -> reason == BenchmarkReason.RUN_OPERATION && metrics == null;
-            case SKIPPED -> reason == BenchmarkReason.EVALUATION_NOT_ACCEPTED && metrics == null;
+            case SKIPPED -> (reason == BenchmarkReason.EVALUATION_NOT_ACCEPTED
+                    || reason == BenchmarkReason.PLANNED_LOBBY_RANKING) && metrics == null;
             case FAILED -> metrics == null && (reason == BenchmarkReason.MEASUREMENT_UNAVAILABLE
                     || reason == BenchmarkReason.BUDGET_EXCEEDED
                     || reason == BenchmarkReason.INFRASTRUCTURE_FAILURE);

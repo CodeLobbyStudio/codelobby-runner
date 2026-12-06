@@ -36,7 +36,7 @@ class RunEndpointUnavailableTests {
 
     @Test
     void returnsAControlledErrorWhenJudge0IsUnavailable() throws Exception {
-        when(judge0.submitProject(
+        when(judge0.submitHostProject(
                         any(byte[].class), any(ExecutionLimits.class), any(Duration.class)))
                 .thenThrow(new Judge0ClientException(Judge0ClientException.Reason.UNAVAILABLE));
         var mapper = JsonMapper.builder().build();

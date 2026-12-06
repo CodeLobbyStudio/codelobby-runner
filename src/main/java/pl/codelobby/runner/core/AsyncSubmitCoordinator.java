@@ -1,6 +1,7 @@
 package pl.codelobby.runner.core;
 
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.ConcurrentHashMap;
@@ -13,6 +14,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import pl.codelobby.runner.model.JobError;
+import pl.codelobby.runner.model.FrozenSubmission;
 import pl.codelobby.runner.model.SubmitRequest;
 import pl.codelobby.runner.model.TestSuite;
 
@@ -49,17 +51,24 @@ public final class AsyncSubmitCoordinator implements AutoCloseable {
 
     /** Registration and dispatch order are serialized to preserve reservation FIFO across Submit callers. */
     public EvaluationJobStore.Registration submit(SubmitRequest request) {
+        return submit(new FrozenSubmission(request, Map.of()));
+    }
+
+    EvaluationJobStore.Registration submit(FrozenSubmission payload) {
+        var request = payload.request();
         validator.validate(request);
         var input = snapshot(request);
+        var suites = Map.copyOf(payload.suites());
         synchronized (lifecycle) {
             if (closed) {
-                return store.register(input, () -> { throw new ExecutionUnavailableException(); });
+                Runnable unavailable = () -> { throw new ExecutionUnavailableException(); };
+                return suites.isEmpty() ? store.register(input, unavailable) : store.register(input, suites, unavailable);
             }
-            var accepted = admission.admit(input);
+            var accepted = admission.admit(input, suites);
             if (!accepted.created()) {
                 return new EvaluationJobStore.Registration(accepted.job(), false);
             }
-            var task = new JobTask(input, accepted.reservation());
+            var task = new JobTask(input, suites, accepted.reservation());
             tasks.put(input.submissionId(), task);
             try {
                 task.installDeadline(deadlines.schedule(task::timeout,
@@ -92,14 +101,16 @@ public final class AsyncSubmitCoordinator implements AutoCloseable {
 
     private final class JobTask implements Runnable {
         private final SubmitRequest request;
+        private final Map<String, String> suites;
         private final ExecutionQueue.Admission reservation;
         private ScheduledFuture<?> deadline;
         private Thread worker;
         private boolean running;
         private boolean done;
 
-        private JobTask(SubmitRequest request, ExecutionQueue.Admission reservation) {
+        private JobTask(SubmitRequest request, Map<String, String> suites, ExecutionQueue.Admission reservation) {
             this.request = request;
+            this.suites = suites;
             this.reservation = reservation;
         }
 
@@ -128,7 +139,8 @@ public final class AsyncSubmitCoordinator implements AutoCloseable {
                         store.start(request.submissionId());
                         running = true;
                     }
-                    var result = evaluator.evaluate(request, remaining);
+                    var result = suites.isEmpty() ? evaluator.evaluate(request, remaining)
+                            : evaluator.evaluateFrozen(new FrozenSubmission(request, suites), remaining);
                     if (result == null) {
                         throw new IllegalStateException("Evaluation did not return a result");
                     }

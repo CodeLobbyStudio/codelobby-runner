@@ -25,7 +25,7 @@ public record RunResult(
             throw new IllegalArgumentException("Run results must contain public tests only");
         }
         long accepted = testResults.stream().filter(result -> result.status() == TestVerdict.ACCEPTED).count();
-        if (totalTests < 1 || totalTests > 50 || totalTests != testResults.size()
+        if (totalTests < 1 || totalTests > 200 || totalTests != testResults.size()
                 || passedTests != accepted || (status == Verdict.ACCEPTED && passedTests != totalTests)) {
             throw new IllegalArgumentException("Run summary must match the individual test results");
         }

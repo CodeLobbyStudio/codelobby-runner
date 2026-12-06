@@ -56,7 +56,8 @@ import java.util.concurrent.atomic.AtomicInteger;
         webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
         properties = {
             "runner.internal-key=synthetic-concurrency-key-123456789012345",
-            "runner.execution.max-active=1"
+            "runner.execution.max-active=1",
+            "runner.execution.max-pending=10"
         })
 @Import(RunEndpointConcurrencyTests.EngineConfiguration.class)
 class RunEndpointConcurrencyTests {

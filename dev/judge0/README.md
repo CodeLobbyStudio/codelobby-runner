@@ -88,7 +88,7 @@ report evaluation and request-level result aggregation. Evaluation and compilati
 request-wide budgets. Communications use the remaining portion of the 60-second Run deadline.
 Compiler diagnostics are omitted from the aggregate response because they can include host
 test source. The default Spring configuration connects this executor to POST /internal/v1/runs.
-By default, the HTTP adapter admits two active Runs and ten pending Runs with the pinned 1.2.0 image and fresh `COUNT=2` configuration. If an infrastructure
+By default, the HTTP adapter admits two active operations with the pinned 1.2.0 image and fresh `COUNT=2` configuration. Busy requests receive 429. If an infrastructure
 failure leaves execution or cleanup unconfirmed, admission stays quarantined.
 Recover locally by stopping or restarting Judge0 workers, verifying readiness,
 and restarting Runner.

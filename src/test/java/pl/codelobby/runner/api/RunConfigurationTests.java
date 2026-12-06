@@ -9,6 +9,7 @@ import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.boot.test.context.ConfigDataApplicationContextInitializer;
 import org.springframework.boot.test.context.runner.ApplicationContextRunner;
 import pl.codelobby.runner.core.ExecutionQueue;
@@ -29,15 +30,24 @@ class RunConfigurationTests {
             .withUserConfiguration(RunConfiguration.class)
             .withBean(Judge0Client.class, () -> mock(Judge0Client.class));
 
-    @Test
-    void defaultsToTenWaitingOperationsWithoutContactingJudge0() {
-        contextRunner.run(context -> {
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void defaultsToTwoActiveSlotsAndNoWaitingCapacity(boolean loadApplicationYaml) {
+        var configured = loadApplicationYaml
+                ? contextRunner.withInitializer(new ConfigDataApplicationContextInitializer())
+                : contextRunner;
+        configured.run(context -> {
             assertThat(context).hasNotFailed().hasSingleBean(ExecutionProperties.class)
                     .hasSingleBean(ExecutionQueue.class).hasSingleBean(SubmissionExecutor.class);
-            assertThat(context.getBean(ExecutionProperties.class).maxPending()).isEqualTo(10);
+            assertThat(context.getBean(ExecutionProperties.class).maxPending()).isZero();
             assertThat(context.getBean(ExecutionProperties.class).maxActive()).isEqualTo(2);
             var queue = context.getBean(ExecutionQueue.class);
-            assertThat(queue).isSameAs(context.getBean(ExecutionQueue.class));
+            var deadline = Duration.ofSeconds(60);
+            try (var first = queue.reserve(deadline); var second = queue.reserve(deadline)) {
+                assertThatThrownBy(() -> queue.reserve(deadline)).isInstanceOf(RunQueueFullException.class);
+            }
+            boolean executed = queue.execute(deadline, remaining -> true);
+            assertThat(executed).isTrue();
             verifyNoInteractions(context.getBean(Judge0Client.class));
         });
     }

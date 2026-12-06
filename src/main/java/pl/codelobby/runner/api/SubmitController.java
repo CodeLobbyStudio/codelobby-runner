@@ -14,6 +14,8 @@ import org.springframework.web.util.UriComponentsBuilder;
 import pl.codelobby.runner.core.SubmitJobUseCase;
 import pl.codelobby.runner.model.EvaluationJob;
 import pl.codelobby.runner.model.JobState;
+import pl.codelobby.runner.model.FrozenSubmission;
+import pl.codelobby.runner.core.EvaluationJobStore;
 import pl.codelobby.runner.model.SubmitRequest;
 
 @RestController
@@ -28,7 +30,18 @@ public final class SubmitController {
     @PostMapping(path = "/internal/v1/evaluation-jobs", consumes = MediaType.APPLICATION_JSON_VALUE,
             produces = MediaType.APPLICATION_JSON_VALUE)
     public ResponseEntity<EvaluationJob> submit(HttpServletRequest request) throws IOException, HttpMediaTypeNotSupportedException {
-        var accepted = useCase.submit(reader.read(request, SubmitRequest.class));
+        return accepted(useCase.submit(reader.read(request, SubmitRequest.class)));
+    }
+
+    @PostMapping(path = "/internal/v1/frozen-evaluation-jobs", consumes = MediaType.APPLICATION_JSON_VALUE,
+            produces = MediaType.APPLICATION_JSON_VALUE)
+    public ResponseEntity<EvaluationJob> submitFrozen(HttpServletRequest request)
+            throws IOException, HttpMediaTypeNotSupportedException {
+        return accepted(useCase.submitFrozen(reader.read(request, FrozenSubmission.class,
+                InternalJsonRequestReader.FROZEN_REQUEST_BYTES)));
+    }
+
+    private ResponseEntity<EvaluationJob> accepted(EvaluationJobStore.Registration accepted) {
         var job = accepted.job();
         boolean terminal = job.state() == JobState.FINISHED || job.state() == JobState.FAILED;
         var location = UriComponentsBuilder.fromPath("/internal/v1/evaluation-jobs/{id}")

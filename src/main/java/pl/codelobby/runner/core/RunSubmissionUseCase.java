@@ -4,6 +4,7 @@ import java.util.Objects;
 
 import pl.codelobby.runner.model.RunRequest;
 import pl.codelobby.runner.model.RunResponse;
+import pl.codelobby.runner.model.RunResult;
 
 /** Coordinates Run validation and execution without depending on HTTP or a sandbox implementation. */
 public final class RunSubmissionUseCase {
@@ -20,7 +21,10 @@ public final class RunSubmissionUseCase {
 
     public RunResponse execute(RunRequest request) {
         validator.validate(request);
-        var result = executor.execute(request);
+        return response(request, executor.execute(request));
+    }
+
+    public static RunResponse response(RunRequest request, RunResult result) {
         if (result == null) {
             throw new IllegalStateException("Executor did not return a result");
         }
@@ -42,7 +46,7 @@ public final class RunSubmissionUseCase {
         return new RunResponse(request.requestId(), request.taskVersionId(), CONTRACT_VERSION, result);
     }
 
-    private IllegalStateException invalidResult() {
+    private static IllegalStateException invalidResult() {
         return new IllegalStateException("Executor result does not match the declared tests");
     }
 }

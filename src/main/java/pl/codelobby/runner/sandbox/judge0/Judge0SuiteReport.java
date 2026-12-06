@@ -14,7 +14,7 @@ public record Judge0SuiteReport(
         this(state, content, compilation, false);
     }
 
-    static final int MAX_BYTES = 1_000_000;
+    static final int MAX_BYTES = 4_000_000;
 
     public enum State {
         AVAILABLE, MISSING, TOO_LARGE

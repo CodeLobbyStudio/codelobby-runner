@@ -3,13 +3,16 @@ spring:
     name: codelobby-runner
 
 runner:
+  large-host-reports: ${JUDGE0_LARGE_HOST_REPORTS:false}
+  speed-ranking:
+    enabled: ${RUNNER_SPEED_RANKING_ENABLED:false}
   internal-key: ${CODELOBBY_INTERNAL_KEY:}
   submit:
     enabled: ${RUNNER_SUBMIT_ENABLED:false}
     artifact-key: ${RUNNER_JUDGE0_ARTIFACT_KEY:}
   execution:
     max-active: ${RUNNER_EXECUTION_MAX_ACTIVE:2}
-    max-pending: ${RUNNER_EXECUTION_MAX_PENDING:10}
+    max-pending: ${RUNNER_EXECUTION_MAX_PENDING:0}
   judge0:
     base-url: ${JUDGE0_URL:http://127.0.0.1:2359}
     java-language-id: ${JUDGE0_JAVA_LANGUAGE_ID:1001}

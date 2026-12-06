@@ -200,10 +200,10 @@ class SubmitRequestValidatorTests {
     void enforcesAggregateCaseAndSuiteLimits() {
         var draft = new Draft();
         draft.suites.set(0, suite(TestVisibility.PUBLIC, List.of("tests/PublicTests.java"),
-                IntStream.range(0, 49).mapToObj(i -> new TestCaseDefinition("case-" + i)).toList()));
+                IntStream.range(0, 199).mapToObj(i -> new TestCaseDefinition("case-" + i)).toList()));
         validator.validate(draft.request());
         draft.suites.set(0, suite(TestVisibility.PUBLIC, List.of("tests/PublicTests.java"),
-                IntStream.range(0, 50).mapToObj(i -> new TestCaseDefinition("case-" + i)).toList()));
+                IntStream.range(0, 200).mapToObj(i -> new TestCaseDefinition("case-" + i)).toList()));
         rejects(draft, ValidationErrorCode.PAYLOAD_TOO_LARGE);
         draft = new Draft();
         draft.suites = Collections.nCopies(51, original.testSuites().getFirst());
@@ -213,13 +213,13 @@ class SubmitRequestValidatorTests {
     @Test
     void enforcesUtf8FileAndEffectiveProjectSizeLimits() {
         var draft = new Draft();
-        draft.overrides = List.of(new SubmissionFile("src/Solution.java", "ą".repeat(65536)));
+        draft.overrides = List.of(new SubmissionFile("src/Solution.java", "ą".repeat(131072)));
         validator.validate(draft.request());
-        draft.overrides = List.of(new SubmissionFile("src/Solution.java", "ą".repeat(65537)));
+        draft.overrides = List.of(new SubmissionFile("src/Solution.java", "ą".repeat(131073)));
         rejects(draft, ValidationErrorCode.PAYLOAD_TOO_LARGE);
         draft = new Draft();
         for (int i = 0; i < 8; i++) {
-            draft.files.add(new TaskFile("src/Large" + i + ".java", FileType.READ_ONLY, "a".repeat(131072)));
+            draft.files.add(new TaskFile("src/Large" + i + ".java", FileType.READ_ONLY, "a".repeat(262144)));
         }
         rejects(draft, ValidationErrorCode.PAYLOAD_TOO_LARGE);
         draft = new Draft();

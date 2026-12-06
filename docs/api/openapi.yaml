@@ -706,8 +706,8 @@ paths:
                       cpuTimeMs: 10000
                       wallTimeMs: 20000
                       memoryLimitBytes: 512000000
-                    maxRequestBytes: 2000000
-                    maxTests: 50
+                    maxRequestBytes: 8000000
+                    maxTests: 200
                     maxStdoutBytes: 65536
                     maxStderrBytes: 65536
                     maxCompileOutputBytes: 65536
@@ -726,8 +726,8 @@ paths:
                       roundLimitScope: ALL_SELECTED_SUITES
                       measurementTrust: SANDBOX_EXTERNAL
                     maxTaskFiles: 50
-                    maxFileBytes: 131072
-                    maxProjectBytes: 1048576
+                    maxFileBytes: 262144
+                    maxProjectBytes: 2097152
                     maxDiagnosticValueBytes: 100000
                     maxPathCharacters: 240
                     reportProtocol: CODELOBBY_NDJSON_V1
@@ -851,9 +851,9 @@ components:
           $ref: '#/components/schemas/FileType'
         content:
           type: string
-          maxLength: 131072
-          description: UTF-8 host-authored task file. Enforce 131072 bytes per file
-            and 1048576 bytes per assembled project in addition to character limits.
+          maxLength: 262144
+          description: UTF-8 host-authored task file. Enforce 262144 bytes per file
+            and 2097152 bytes per assembled project in addition to character limits.
       required:
       - path
       - type
@@ -866,7 +866,7 @@ components:
           $ref: '#/components/schemas/RelativePath'
         content:
           type: string
-          maxLength: 131072
+          maxLength: 262144
       required:
       - path
       - content
@@ -950,7 +950,7 @@ components:
           items:
             $ref: '#/components/schemas/TestCaseDefinition'
           minItems: 1
-          maxItems: 50
+          maxItems: 200
       required:
       - suiteId
       - visibility
@@ -958,7 +958,7 @@ components:
       - execution
       - cases
       description: A host-defined test target. Its test paths must match its visibility.
-        Total cases across suites is at most 50. No client shell commands or dependency
+        Total cases across suites is at most 200. No client shell commands or dependency
         installation.
     Limits:
       type: object
@@ -1010,9 +1010,9 @@ components:
                 - VISIBLE_TEST
               content:
                 type: string
-                maxLength: 131072
-                description: UTF-8 host-authored task file. Enforce 131072 bytes per
-                  file and 1048576 bytes per assembled project in addition to character
+                maxLength: 262144
+                description: UTF-8 host-authored task file. Enforce 262144 bytes per
+                  file and 2097152 bytes per assembled project in addition to character
                   limits.
             required:
             - path
@@ -1050,7 +1050,7 @@ components:
                 items:
                   $ref: '#/components/schemas/TestCaseDefinition'
                 minItems: 1
-                maxItems: 50
+                maxItems: 200
             required:
             - suiteId
             - visibility
@@ -1058,7 +1058,7 @@ components:
             - execution
             - cases
             description: A host-defined test target. Its test paths must match its
-              visibility. Total cases across suites is at most 50. No client shell
+              visibility. Total cases across suites is at most 200. No client shell
               commands or dependency installation.
           minItems: 1
           maxItems: 50
@@ -1342,17 +1342,17 @@ components:
         passedTests:
           type: integer
           minimum: 0
-          maximum: 50
+          maximum: 200
         totalTests:
           type: integer
           minimum: 1
-          maximum: 50
+          maximum: 200
         testResults:
           type: array
           items:
             $ref: '#/components/schemas/PublicTestResult'
           minItems: 1
-          maxItems: 50
+          maxItems: 200
         compileOutput:
           $ref: '#/components/schemas/Diagnostics'
           description: Only sanitized public-suite diagnostics about participant-visible
@@ -1402,17 +1402,17 @@ components:
         passedTests:
           type: integer
           minimum: 0
-          maximum: 50
+          maximum: 200
         totalTests:
           type: integer
           minimum: 1
-          maximum: 50
+          maximum: 200
         testResults:
           type: array
           items:
             $ref: '#/components/schemas/TestResult'
           minItems: 1
-          maxItems: 50
+          maxItems: 200
         compileOutput:
           $ref: '#/components/schemas/Diagnostics'
           description: Only sanitized public-suite diagnostics about participant-visible
@@ -1692,10 +1692,10 @@ components:
           - memoryLimitBytes
         maxRequestBytes:
           type: integer
-          const: 2000000
+          const: 8000000
         maxTests:
           type: integer
-          const: 50
+          const: 200
         maxStdoutBytes:
           type: integer
           const: 65536
@@ -1766,10 +1766,10 @@ components:
           const: 50
         maxFileBytes:
           type: integer
-          const: 131072
+          const: 262144
         maxProjectBytes:
           type: integer
-          const: 1048576
+          const: 2097152
         maxDiagnosticValueBytes:
           type: integer
           const: 100000

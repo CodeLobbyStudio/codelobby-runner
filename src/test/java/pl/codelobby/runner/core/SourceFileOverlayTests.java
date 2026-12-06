@@ -103,7 +103,7 @@ class SourceFileOverlayTests {
     @Test
     void enforcesExistingByteLimitsBeforePreparingTheResult() {
         assertInvalid(request(original.taskFiles(), List.of(
-                new SubmissionFile("src/Solution.java", "ż".repeat(65537)))), ValidationErrorCode.PAYLOAD_TOO_LARGE);
+                new SubmissionFile("src/Solution.java", "ż".repeat(131073)))), ValidationErrorCode.PAYLOAD_TOO_LARGE);
     }
 
     @Test

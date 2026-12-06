@@ -203,7 +203,7 @@ class SubmitEndpointTests {
 
     @Test
     void boundsBodiesAndRejectsUnsupportedEncoding() throws Exception {
-        assertError(post("x".repeat(2000001)), 413, "PAYLOAD_TOO_LARGE");
+        assertError(post("x".repeat(InternalJsonRequestReader.MAX_REQUEST_BYTES + 1)), 413, "PAYLOAD_TOO_LARGE");
         var encoded = base("/internal/v1/evaluation-jobs").header("Content-Type", "application/json")
                 .header("Content-Encoding", "gzip").POST(HttpRequest.BodyPublishers.ofString(body)).build();
         assertError(CLIENT.send(encoded, HttpResponse.BodyHandlers.ofString()), 415, "INVALID_REQUEST");

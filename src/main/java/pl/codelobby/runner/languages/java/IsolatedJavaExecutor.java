@@ -26,11 +26,21 @@ public final class IsolatedJavaExecutor implements EvaluationExecutor {
     }
 
     public RunResult run(RunRequest request, Duration left) {
+        return run(request, left, Map.of());
+    }
+
+    public RunResult runFrozen(FrozenRun input, Duration left) {
+        var request = input.request();
+        return run(request, left, Map.of("public-suite", input.suite()));
+    }
+
+    private RunResult run(RunRequest request, Duration left, Map<String, String> snapshots) {
         new RunRequestValidator().validate(request);
         requireMethods(request.testSuites());
         var overlay = new SourceFileOverlay(new RunRequestValidator()).apply(request);
         var state = new State(left);
-        var result = evaluate(request.testSuites(), overlay, request.limits(), state, false);
+        var result = evaluate(request.testSuites(), overlay, request.limits(), state, false,
+                snapshots.isEmpty() ? Map.of() : decodeSuites(request.testSuites(), snapshots));
         return new RunResult(
                 result.status(),
                 passed(result.tests()),
@@ -45,18 +55,25 @@ public final class IsolatedJavaExecutor implements EvaluationExecutor {
     }
 
     public EvaluationResult submit(SubmitRequest request, Duration left) {
+        return submit(request, left, Map.of());
+    }
+
+    public EvaluationResult submit(
+            SubmitRequest request, Duration left, Map<String, String> snapshots) {
         new SubmitRequestValidator().validate(request);
         requireMethods(request.testSuites());
         var overlay = new SourceFileOverlay(new RunRequestValidator()).applySubmit(request);
         var state = new State(left);
-        var result = evaluate(request.testSuites(), overlay, request.limits(), state, true);
+        var result = evaluate(request.testSuites(), overlay, request.limits(), state, snapshots.isEmpty(),
+                snapshots.isEmpty() ? Map.of() : decodeSuites(request.testSuites(), snapshots));
         Benchmark measured =
                 result.status() != Verdict.ACCEPTED
                         ? benchmark(
                                 BenchmarkState.SKIPPED,
                                 BenchmarkReason.EVALUATION_NOT_ACCEPTED,
                                 null)
-                        : measure(request.testSuites(), request.limits(), state);
+                        : snapshots.isEmpty() ? measure(request.testSuites(), request.limits(), state)
+                                : benchmark(BenchmarkState.SKIPPED, BenchmarkReason.PLANNED_LOBBY_RANKING, null);
         return new EvaluationResult(
                 result.status(),
                 passed(result.tests()),
@@ -73,6 +90,118 @@ public final class IsolatedJavaExecutor implements EvaluationExecutor {
     @Override
     public EvaluationResult evaluate(SubmitRequest request, Duration left) {
         return submit(request, left);
+    }
+
+    @Override
+    public EvaluationResult evaluateFrozen(FrozenSubmission input, Duration left) {
+        return submit(input.request(), left, input.suites());
+    }
+
+    /** Generates each suite once and checks the reference against exactly those values. */
+    public Map<String, String> freeze(SubmitRequest request, Duration left) {
+        new SubmitRequestValidator().validate(request);
+        requireMethods(request.testSuites());
+        var files = new SourceFileOverlay(new RunRequestValidator()).applySubmit(request);
+        var snapshots = new LinkedHashMap<String, String>();
+        var state = new State(left);
+        for (var suite : request.testSuites()) {
+            var report = generateSuite(suite, files, request.limits(), state);
+            snapshots.put(suite.suiteId(), Base64.getEncoder().encodeToString(report));
+        }
+        var frozen = decodeSuites(request.testSuites(), snapshots);
+        var evaluation = evaluate(request.testSuites(), files, request.limits(), state, false, frozen);
+        if (evaluation.status() != Verdict.ACCEPTED) {
+            throw invalidSnapshot("The reference did not pass the frozen tests");
+        }
+        return snapshots;
+    }
+
+    private Map<String, List<IsolatedCases.Case>> decodeSuites(
+            List<TestSuite> suites, Map<String, String> snapshots) {
+        if (!snapshots.keySet().equals(new HashSet<>(
+                suites.stream().map(TestSuite::suiteId).toList()))) {
+            throw invalidSnapshot("Frozen suite manifest does not match");
+        }
+        var cases = new HashMap<String, List<IsolatedCases.Case>>();
+        long bytes = 0;
+        try {
+            for (var suite : suites) {
+                var method = ((JavaMethodExecution) suite.execution()).method();
+                String encoded = snapshots.get(suite.suiteId());
+                if (encoded == null || encoded.length() > 5_333_336) throw new IOException("Report size");
+                var report = Base64.getDecoder().decode(encoded);
+                if (report.length > 4_000_000) throw new IOException("Report size");
+                var decoded = IsolatedCases.host(report, suite, method);
+                bytes += IsolatedCases.weight(decoded);
+                if (bytes > 32L * 1024 * 1024) throw new IOException("Request vector limit");
+                cases.put(suite.suiteId(), decoded);
+            }
+        } catch (IOException | IllegalArgumentException failure) {
+            throw invalidSnapshot("Malformed frozen tests");
+        }
+        return cases;
+    }
+
+    private static RequestValidationException invalidSnapshot(String message) {
+        return new RequestValidationException(ValidationErrorCode.INVALID_REQUEST, message);
+    }
+
+    public SpeedRankingResult rank(SpeedRankingRequest ranking, Duration left) {
+        var request = ranking.reference().request();
+        new SubmitRequestValidator().validate(request);
+        requireMethods(request.testSuites());
+        var frozen = decodeSuites(request.testSuites(), ranking.reference().suites());
+        var hidden = request.testSuites().stream().filter(suite -> suite.visibility() == TestVisibility.HIDDEN).toList();
+        var workload = hidden.isEmpty() ? request.testSuites() : hidden;
+        var time = new State(left);
+        var sorted = Comparator.comparing(SubmissionFile::path);
+        var groups = new LinkedHashMap<List<SubmissionFile>, List<Long>>();
+        for (var entrant : ranking.entrants()) {
+            var files = entrant.files().stream().sorted(sorted).toList();
+            groups.computeIfAbsent(files, ignored -> new ArrayList<>()).add(entrant.submissionId());
+        }
+        var programs = new LinkedHashMap<List<Long>, List<Prepared>>();
+        var reference = prepareRanking(request, time, frozen, workload);
+        if (reference.isEmpty()) return SpeedRankingResult.unavailable(0, 0, "REFERENCE_FAILED");
+        long archiveBytes = archiveBytes(reference);
+        var refFiles = request.submissionFiles().stream().sorted(sorted).toList();
+        for (var group : groups.entrySet()) {
+            var edits = group.getKey();
+            var solution = new SubmitRequest(request.submissionId(), request.taskVersionId(),
+                    request.language(), request.taskFiles(), edits, request.testSuites(), request.limits());
+            var prepared = edits.equals(refFiles) ? reference : prepareRanking(solution, time, frozen, workload);
+            if (prepared.isEmpty()) return SpeedRankingResult.unavailable(0, 0, "SOLUTION_RECHECK_FAILED");
+            if (prepared != reference) archiveBytes += archiveBytes(prepared);
+            if (archiveBytes > 160L * 1024 * 1024) {
+                return SpeedRankingResult.unavailable(0, 0, "ARCHIVE_BUDGET_EXCEEDED");
+            }
+            programs.put(List.copyOf(group.getValue()), prepared);
+        }
+        return rankPrepared(ranking.id(), time, request.limits(), reference, programs);
+    }
+
+    private List<Prepared> prepareRanking(SubmitRequest request, State time,
+            Map<String, List<IsolatedCases.Case>> frozen, List<TestSuite> workload) {
+        new SubmitRequestValidator().validate(request);
+        var overlay = new SourceFileOverlay(new RunRequestValidator()).applySubmit(request);
+        var preparation = new State(time.left());
+        var initial = evaluate(workload, overlay, request.limits(), preparation, true, frozen);
+        return initial.status() == Verdict.ACCEPTED && preparation.measurable
+                && preparation.repeats.size() == workload.size()
+                ? List.copyOf(preparation.repeats) : List.of();
+    }
+
+    private static long archiveBytes(List<Prepared> programs) {
+        return programs.stream().mapToLong(program -> program.archive().length).sum();
+    }
+
+    private SpeedRankingResult rankPrepared(String id, State time, ExecutionLimits limits,
+            List<Prepared> reference, Map<List<Long>, List<Prepared>> programs) {
+        var random = new Random(UUID.fromString(id).getMostSignificantBits());
+        return SpeedRanking.benchmark(reference, programs, random, program -> {
+            var round = measureRound(program, limits, time);
+            return round.reason() == null ? round.cpu() : Double.NaN;
+        });
     }
 
     private record Evaluation(Verdict status, List<TestResult> tests) {}
@@ -114,52 +243,48 @@ public final class IsolatedJavaExecutor implements EvaluationExecutor {
                                 + " configure the method");
     }
 
-    private Evaluation evaluate(
-            List<TestSuite> suites,
-            List<PreparedSourceFile> files,
-            ExecutionLimits limits,
-            State state,
-            boolean capture) {
+    private byte[] generateSuite(TestSuite suite, List<PreparedSourceFile> files,
+            ExecutionLimits limits, State state) {
+        var execution = (JavaMethodExecution) suite.execution();
+        var host = new ArrayList<PreparedSourceFile>();
+        for (var file : files) {
+            if (suite.testFilePaths().contains(file.path())) {
+                host.add(new PreparedSourceFile(file.path(), FileType.VISIBLE_TEST, file.content()));
+            }
+        }
+        host.add(new PreparedSourceFile("codelobby/testing/Cases.java", FileType.READ_ONLY,
+                resource("Cases.java")));
+        var plan = new JavaSuitePlan(suite.suiteId(), execution.mainClass(), host,
+                suite.cases().stream().map(TestCaseDefinition::testId).toList());
+        var generated = execute(archives.isolated(plan, buildCpu(state), buildWall(state), null),
+                new ExecutionLimits(2000, 5000, limits.memoryLimitBytes()), state, true);
+        try {
+            if (verdict(generated.engine()) != Verdict.ACCEPTED || !available(generated.report())) {
+                throw invalidSnapshot("INVALID_ISOLATED_HOST_TESTS");
+            }
+            return generated.report().content();
+        } finally {
+            delete(generated.token(), state);
+        }
+    }
+
+    private Evaluation evaluate(List<TestSuite> suites, List<PreparedSourceFile> files,
+            ExecutionLimits limits, State state, boolean capture,
+            Map<String, List<IsolatedCases.Case>> frozen) {
         var results = new ArrayList<TestResult>();
         Verdict overall = Verdict.ACCEPTED;
         for (var suite : suites) {
             JavaMethodExecution execution = (JavaMethodExecution) suite.execution();
-            var host = new ArrayList<PreparedSourceFile>();
-            for (var file : files)
-                if (suite.testFilePaths().contains(file.path()))
-                    host.add(
-                            new PreparedSourceFile(
-                                    file.path(), FileType.VISIBLE_TEST, file.content()));
-            host.add(
-                    new PreparedSourceFile(
-                            "codelobby/testing/Cases.java",
-                            FileType.READ_ONLY,
-                            resource("Cases.java")));
-            var hostPlan =
-                    new JavaSuitePlan(
-                            suite.suiteId(),
-                            execution.mainClass(),
-                            host,
-                            suite.cases().stream().map(TestCaseDefinition::testId).toList());
-            Execution generated =
-                    execute(
-                            archives.isolated(hostPlan, buildCpu(state), buildWall(state), null),
-                            new ExecutionLimits(2000, 5000, limits.memoryLimitBytes()),
-                            state);
-            List<IsolatedCases.Case> cases;
-            try {
-                if (verdict(generated.engine()) != Verdict.ACCEPTED
-                        || !available(generated.report()))
-                    throw new IOException("Invalid host generator");
-                cases = IsolatedCases.host(generated.report().content(), suite, execution.method());
-                state.vectorBytes += IsolatedCases.weight(cases);
-                if (state.vectorBytes > 32L * 1024 * 1024)
-                    throw new IOException("Request vector limit");
-            } catch (IOException failure) {
-                throw new RequestValidationException(
-                        ValidationErrorCode.INVALID_REQUEST, "INVALID_ISOLATED_HOST_TESTS");
-            } finally {
-                delete(generated.token(), state);
+            List<IsolatedCases.Case> cases = frozen.get(suite.suiteId());
+            if (cases == null) {
+                byte[] report = generateSuite(suite, files, limits, state);
+                try {
+                    cases = IsolatedCases.host(report, suite, execution.method());
+                    state.vectorBytes += IsolatedCases.weight(cases);
+                    if (state.vectorBytes > 32L * 1024 * 1024) throw new IOException("Request vector limit");
+                } catch (IOException failure) {
+                    throw invalidSnapshot("INVALID_ISOLATED_HOST_TESTS");
+                }
             }
             var participant =
                     new ArrayList<>(
@@ -269,57 +394,11 @@ public final class IsolatedJavaExecutor implements EvaluationExecutor {
         var times = new ArrayList<Double>();
         var memories = new ArrayList<Long>();
         for (int round = 0; round < 7; round++) {
-            double cpu = 0, wall = 0;
-            long memory = 0;
-            for (var prepared : state.repeats) {
-                if (cpu >= limits.cpuTimeMs() || wall >= limits.wallTimeMs())
-                    return benchmark(BenchmarkState.FAILED, BenchmarkReason.BUDGET_EXCEEDED, null);
-                var outcome =
-                        execute(
-                                prepared.archive(),
-                                new ExecutionLimits(
-                                        (int) Math.floor(limits.cpuTimeMs() - cpu),
-                                        (int) Math.floor(limits.wallTimeMs() - wall),
-                                        limits.memoryLimitBytes()),
-                                state);
-                try {
-                    if (verdict(outcome.engine()) != Verdict.ACCEPTED
-                            || !available(outcome.report()))
-                        return benchmark(
-                                BenchmarkState.FAILED,
-                                BenchmarkReason.MEASUREMENT_UNAVAILABLE,
-                                null);
-                    var tests =
-                            IsolatedCases.compare(
-                                    outcome.report().content(),
-                                    prepared.suite(),
-                                    prepared.method(),
-                                    prepared.cases());
-                    if (passed(tests) != tests.size()
-                            || outcome.engine().cpuTimeMs() == null
-                            || outcome.engine().wallTimeMs() == null
-                            || outcome.engine().memoryBytes() == null)
-                        return benchmark(
-                                BenchmarkState.FAILED,
-                                BenchmarkReason.MEASUREMENT_UNAVAILABLE,
-                                null);
-                    cpu += outcome.engine().cpuTimeMs();
-                    wall += outcome.engine().wallTimeMs();
-                    memory = Math.max(memory, outcome.engine().memoryBytes());
-                } catch (IOException failure) {
-                    return benchmark(
-                            BenchmarkState.FAILED, BenchmarkReason.MEASUREMENT_UNAVAILABLE, null);
-                } finally {
-                    delete(outcome.token(), state);
-                }
-            }
-            if (cpu > limits.cpuTimeMs()
-                    || wall > limits.wallTimeMs()
-                    || memory > limits.memoryLimitBytes())
-                return benchmark(BenchmarkState.FAILED, BenchmarkReason.BUDGET_EXCEEDED, null);
+            var sample = measureRound(state.repeats, limits, state);
+            if (sample.reason() != null) return benchmark(BenchmarkState.FAILED, sample.reason(), null);
             if (round >= 2) {
-                times.add(cpu);
-                memories.add(memory);
+                times.add(sample.cpu());
+                memories.add(sample.memory());
             }
         }
         double median = times.stream().sorted().toList().get(2);
@@ -330,8 +409,54 @@ public final class IsolatedJavaExecutor implements EvaluationExecutor {
                 new BenchmarkMetrics(median, median, peak, times, times, memories));
     }
 
+    private record MeasuredRound(BenchmarkReason reason, double cpu, long memory) {
+        private MeasuredRound(BenchmarkReason reason) {
+            this(reason, 0, 0);
+        }
+    }
+
+    private MeasuredRound measureRound(List<Prepared> programs, ExecutionLimits limits, State state) {
+        double cpu = 0;
+        double wall = 0;
+        long memory = 0;
+        for (var prepared : programs) {
+            int cpuLeft = (int) Math.floor(limits.cpuTimeMs() - cpu);
+            int wallLeft = (int) Math.floor(limits.wallTimeMs() - wall);
+            if (cpuLeft < 1 || wallLeft < 1) return new MeasuredRound(BenchmarkReason.BUDGET_EXCEEDED);
+            var outcome = execute(prepared.archive(),
+                    new ExecutionLimits(Math.min(cpuLeft, wallLeft), wallLeft, limits.memoryLimitBytes()), state);
+            try {
+                var engine = outcome.engine();
+                if (verdict(engine) != Verdict.ACCEPTED || !available(outcome.report())
+                        || engine.cpuTimeMs() == null || engine.wallTimeMs() == null || engine.memoryBytes() == null) {
+                    return new MeasuredRound(BenchmarkReason.MEASUREMENT_UNAVAILABLE);
+                }
+                var tests = IsolatedCases.compare(outcome.report().content(), prepared.suite(),
+                        prepared.method(), prepared.cases());
+                if (passed(tests) != tests.size()) return new MeasuredRound(BenchmarkReason.MEASUREMENT_UNAVAILABLE);
+                cpu += engine.cpuTimeMs();
+                wall += engine.wallTimeMs();
+                memory = Math.max(memory, engine.memoryBytes());
+            } catch (IOException failure) {
+                return new MeasuredRound(BenchmarkReason.MEASUREMENT_UNAVAILABLE);
+            } finally {
+                delete(outcome.token(), state);
+            }
+        }
+        if (cpu > limits.cpuTimeMs() || wall > limits.wallTimeMs() || memory > limits.memoryLimitBytes()) {
+            return new MeasuredRound(BenchmarkReason.BUDGET_EXCEEDED);
+        }
+        return new MeasuredRound(null, cpu, memory);
+    }
+
     private Execution execute(byte[] archive, ExecutionLimits limits, State state) {
-        var token = client.submitProject(archive, limits, state.left());
+        return execute(archive, limits, state, false);
+    }
+
+    private Execution execute(byte[] archive, ExecutionLimits limits, State state, boolean hostGenerator) {
+        var token = hostGenerator
+                ? client.submitHostProject(archive, limits, state.left())
+                : client.submitProject(archive, limits, state.left());
         try {
             var engine = client.awaitResultMetadata(token, state.left());
             var report = client.getSuiteReport(token, state.left());

@@ -5,6 +5,7 @@ import java.util.function.Supplier;
 import java.util.regex.Pattern;
 
 import pl.codelobby.runner.model.EvaluationJob;
+import pl.codelobby.runner.model.FrozenSubmission;
 import pl.codelobby.runner.model.Language;
 import pl.codelobby.runner.model.SubmitRequest;
 
@@ -24,6 +25,14 @@ public final class SubmitJobUseCase {
         validator.validate(request);
         if (request.language() != Language.JAVA) {
             throw new RequestValidationException(ValidationErrorCode.INVALID_REQUEST, "Unsupported Submit language");
+        }
+        return available().submit(request);
+    }
+
+    public EvaluationJobStore.Registration submitFrozen(FrozenSubmission request) {
+        validator.validate(request.request());
+        if (request.request().language() != Language.JAVA || request.suites().isEmpty()) {
+            throw new RequestValidationException(ValidationErrorCode.INVALID_REQUEST, "Invalid frozen submission");
         }
         return available().submit(request);
     }

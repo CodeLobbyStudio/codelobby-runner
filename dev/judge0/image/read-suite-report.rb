@@ -4,7 +4,7 @@ exit 1 unless /\A(?:0|[1-9][0-9]{0,2})\z/.match?(id)
 
 mode = ARGV.fetch(1, "report")
 exit 1 unless ["report", "compile-budget", "configuration-error", "java-artifacts"].include?(mode)
-limit = 1_000_000
+limit = 4_000_000
 flags = File::RDONLY | File::NOFOLLOW | File::NONBLOCK
 begin
   File.open("/var/local/lib/isolate/#{id}/box", flags) do |box|

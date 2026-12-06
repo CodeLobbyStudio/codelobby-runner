@@ -22,7 +22,17 @@ import tools.jackson.databind.type.LogicalType;
 
 /** Shared strict decoding for internal Run and Submit, without logging request contents. */
 final class InternalJsonRequestReader {
-    static final int MAX_REQUEST_BYTES = 2000000;
+    static final int MAX_REQUEST_BYTES = 8_000_000;
+    static final int FROZEN_REQUEST_BYTES = 20_000_000;
+    static final int RANKING_REQUEST_BYTES = 72_000_000;
+
+    static int limitFor(String path) {
+        return switch (path) {
+            case "/internal/v1/frozen-runs", "/internal/v1/frozen-evaluation-jobs" -> FROZEN_REQUEST_BYTES;
+            case "/internal/v1/speed-ranking/jobs" -> RANKING_REQUEST_BYTES;
+            default -> MAX_REQUEST_BYTES;
+        };
+    }
     private static final JsonMapper MAPPER = JsonMapper.builder()
             .enable(StreamReadFeature.STRICT_DUPLICATE_DETECTION)
             .enable(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES,
@@ -40,6 +50,11 @@ final class InternalJsonRequestReader {
             .build();
 
     <T> T read(HttpServletRequest request, Class<T> type) throws IOException, HttpMediaTypeNotSupportedException {
+        return read(request, type, MAX_REQUEST_BYTES);
+    }
+
+    <T> T read(HttpServletRequest request, Class<T> type, int maxBytes)
+            throws IOException, HttpMediaTypeNotSupportedException {
         var mediaType = MediaType.parseMediaType(request.getContentType());
         String encoding = request.getHeader("Content-Encoding");
         if ((mediaType.getCharset() != null && !mediaType.getCharset().equals(StandardCharsets.UTF_8))
@@ -47,8 +62,11 @@ final class InternalJsonRequestReader {
             throw new HttpMediaTypeNotSupportedException("Only uncompressed UTF-8 JSON is supported");
         }
         // Read at most one byte past the ceiling, including chunked requests without Content-Length.
-        byte[] body = request.getInputStream().readNBytes(MAX_REQUEST_BYTES + 1);
-        if (body.length > MAX_REQUEST_BYTES) {
+        if (request.getContentLengthLong() > maxBytes) {
+            throw new RequestValidationException(ValidationErrorCode.PAYLOAD_TOO_LARGE, "Payload too large.");
+        }
+        byte[] body = request.getInputStream().readNBytes(maxBytes + 1);
+        if (body.length > maxBytes) {
             throw new RequestValidationException(ValidationErrorCode.PAYLOAD_TOO_LARGE, "Payload too large.");
         }
         T input;

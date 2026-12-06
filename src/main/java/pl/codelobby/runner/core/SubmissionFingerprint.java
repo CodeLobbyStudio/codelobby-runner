@@ -23,6 +23,10 @@ public final class SubmissionFingerprint {
     }
 
     public static String compute(SubmitRequest request) {
+        return compute(request, Map.of());
+    }
+
+    public static String compute(SubmitRequest request, Map<String, String> suites) {
         Objects.requireNonNull(request, "request");
         var input = MAPPER.valueToTree(request).asObject();
         input.remove("submissionId");
@@ -31,6 +35,7 @@ public final class SubmissionFingerprint {
         for (var suite : input.get("testSuites")) {
             sortPaths(suite.get("testFilePaths").asArray(), false);
         }
+        if (!suites.isEmpty()) input.set("frozenSuites", MAPPER.valueToTree(suites));
         byte[] canonical = MAPPER.writeValueAsBytes(sortedObjects(input));
         try {
             return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(canonical));

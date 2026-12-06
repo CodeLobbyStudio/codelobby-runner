@@ -38,11 +38,16 @@ public final class InMemoryEvaluationJobStore implements EvaluationJobStore {
     /** Full request validation and ownership of immutable execution payloads belong to the caller. */
     @Override
     public Registration register(SubmitRequest request, Runnable beforePublish) {
+        return register(request, Map.of(), beforePublish);
+    }
+
+    @Override
+    public Registration register(SubmitRequest request, Map<String, String> suites, Runnable beforePublish) {
         Objects.requireNonNull(beforePublish, "beforePublish");
         Objects.requireNonNull(request, "request");
         validId(request.submissionId());
         validId(request.taskVersionId());
-        String fingerprint = SubmissionFingerprint.compute(request);
+        String fingerprint = SubmissionFingerprint.compute(request, suites);
         synchronized (this) {
             Instant now = clock.instant();
             purgeExpired(now);

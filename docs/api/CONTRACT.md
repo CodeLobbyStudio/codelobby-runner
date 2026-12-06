@@ -57,7 +57,7 @@ Identifiers are case-sensitive ASCII, 1–128 characters, matching `[A-Za-z0-9][
 | testSuites | Ordered suites with declared case IDs and execution metadata |
 | limits | Explicit CPU/wall/memory budgets from trusted backend |
 
-All request fields are required and non-null. Empty submissionFiles means evaluate unchanged starters. At least one EDITABLE file and one test suite are required. Total cases across suites: 1–50. suiteId and testId values are globally unique within a request. Public suites come first, hidden suites second; cases preserve declared order. There is no adapterId, fixed FUNCTION mode, single stdin, sourceCode alias or expected-integer-only schema. A changed signature or test manifest creates a new taskVersionId.
+All request fields are required and non-null. Empty submissionFiles means evaluate unchanged starters. At least one EDITABLE file and one test suite are required. Total cases across suites: 1–200. suiteId and testId values are globally unique within a request. Public suites come first, hidden suites second; cases preserve declared order. There is no adapterId, fixed FUNCTION mode, single stdin, sourceCode alias or expected-integer-only schema. A changed signature or test manifest creates a new taskVersionId.
 
 ## 5. File roles and assembly
 
@@ -157,14 +157,14 @@ Backend may map its PENDING_EVALUATION to runner QUEUED and its COMPILE_ERROR to
 | Limit | Draft profile |
 | --- | --- |
 | Files / overrides | at most 50 each; effective project at most 50 files |
-| Per file | 131072 UTF-8 bytes |
-| Effective project after overlay | 1048576 UTF-8 bytes |
-| HTTP body, including originals and overrides | 2000000 bytes enforced while reading |
+| Per file | 262144 UTF-8 bytes |
+| Effective project after overlay | 2097152 UTF-8 bytes |
+| HTTP body, including originals and overrides | 8000000 bytes enforced while reading |
 | Path | 240 characters plus containment checks |
-| Suites/cases | 1–50 nonempty suites; 1–50 cases total |
+| Suites/cases | 1–50 nonempty suites; 1–200 cases total |
 | Per diagnostic JSON value | 100000 bytes compact UTF-8 serialization |
 | stdout/stderr | 65536 bytes each per suite execution |
-| Report | 1000000 bytes/suite; 310000 bytes/line |
+| Report | Legacy JSON: 1000000 bytes/suite and 310000 bytes/line. Isolated host binary report: up to 4000000 compressed bytes/suite with the opt-in adapter. |
 | Returned compileOutput | 65536 bytes, sanitized/truncated at UTF-8 boundary |
 | Evaluation CPU | 1–2000 ms; recommended 2000 |
 | Evaluation wall | 1–5000 ms and >= CPU; recommended 5000 |
@@ -175,7 +175,7 @@ Evaluation CPU/wall budgets are aggregate sums of externally observed suite sand
 
 Schema maxLength counts characters; enforce bytes separately. Validate files/metadata before starting a compiler. Invalid paths, overrides/count structure give 400 INVALID_SOURCE_FILES; invalid metadata 400 INVALID_REQUEST; exceeded size/count ceilings 413 PAYLOAD_TOO_LARGE. Empty manifests remain 400. Unsupported profile/language is 400; temporarily unavailable configured profile is 503. Do not silently clamp or raise requested limits. Judge0 conversion must not weaken limits: conservatively enforce or reject.
 
-One active pipeline and ten pending operations share FIFO capacity across Run/Submit. Builds/evaluation/benchmark occupy one slot throughout. Store at most 100 active-plus-terminal Submit jobs. Purge expired records, not unexpired jobs to create room. Deduplicate before capacity rejection. Queue/storage full gives 429 QUEUE_CAPACITY_EXCEEDED with Retry-After: 1; rejected work is not scheduled. Run has no stored job.
+By default, two active pipelines and zero pending operations share capacity across Run and Submit. A deployment can configure a bounded FIFO waiting queue. Builds/evaluation/benchmark occupy one slot throughout. Store at most 100 active-plus-terminal Submit jobs. Purge expired records, not unexpired jobs to create room. Deduplicate before capacity rejection. Queue/storage full gives 429 QUEUE_CAPACITY_EXCEEDED with Retry-After: 1; rejected work is not scheduled. Run has no stored job.
 
 Compile/run only inside sandbox: no participant network, host mounts, Docker socket, secrets or shared writable roots. Bound writable disk and process creation, including host test runners and children. Runtime links cannot escape workspace. Verify infinite loops, memory/output/process/disk exhaustion, process-tree termination, cleanup and a subsequent valid run. Host code gets no extra infrastructure privileges; deployment permissions must be documented separately.
 

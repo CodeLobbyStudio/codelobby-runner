@@ -2,6 +2,7 @@ package pl.codelobby.runner.core;
 
 import java.time.Duration;
 import java.util.Objects;
+import java.util.Map;
 import java.util.concurrent.atomic.AtomicReference;
 
 import pl.codelobby.runner.model.EvaluationJob;
@@ -21,9 +22,15 @@ public final class SubmitAdmission {
 
     /** Input must already be validated. The dispatcher must own and eventually use or close a new reservation. */
     public AdmittedJob admit(SubmitRequest request) {
+        return admit(request, Map.of());
+    }
+
+    AdmittedJob admit(SubmitRequest request, Map<String, String> suites) {
         var reserved = new AtomicReference<ExecutionQueue.Admission>();
         try {
-            var registration = store.register(request, () -> reserved.set(queue.reserve(DEADLINE)));
+            Runnable reserve = () -> reserved.set(queue.reserve(DEADLINE));
+            var registration = suites.isEmpty() ? store.register(request, reserve)
+                    : store.register(request, suites, reserve);
             return new AdmittedJob(registration.job(), registration.created(), reserved.get());
         } catch (RuntimeException | Error exception) {
             var reservation = reserved.get();

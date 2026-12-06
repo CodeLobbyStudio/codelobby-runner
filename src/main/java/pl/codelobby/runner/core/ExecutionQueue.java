@@ -21,6 +21,7 @@ public final class ExecutionQueue {
     private int active;
     private int admitted;
     private boolean quarantined;
+    private boolean exclusive;
 
     public ExecutionQueue(int pendingCapacity) {
         this(1, pendingCapacity, System::nanoTime);
@@ -46,6 +47,15 @@ public final class ExecutionQueue {
 
     /** Reserve before publishing an accepted asynchronous job. The owner must execute or close it. */
     public Admission reserve(Duration timeout) {
+        return reserve(timeout, false);
+    }
+
+    /** A ranking session takes the idle engine and prevents overlapping executions. */
+    public Admission reserveExclusive(Duration timeout) {
+        return reserve(timeout, true);
+    }
+
+    private Admission reserve(Duration timeout, boolean exclusiveRequest) {
         long budget = Objects.requireNonNull(timeout, "timeout").toNanos();
         if (budget <= 0) {
             throw new IllegalArgumentException("Execution timeout must be positive");
@@ -55,12 +65,13 @@ public final class ExecutionQueue {
             if (quarantined) {
                 throw new ExecutionUnavailableException();
             }
-            if (admitted >= totalCapacity) {
+            if (exclusive || admitted >= totalCapacity || (exclusiveRequest && admitted != 0)) {
                 throw new RunQueueFullException();
             }
-            var admission = new Admission(nanoTime.getAsLong(), budget);
+            var admission = new Admission(nanoTime.getAsLong(), budget, exclusiveRequest);
             waiting.addLast(admission);
             admitted++;
+            exclusive = exclusiveRequest;
             return admission;
         } finally {
             lock.unlock();
@@ -78,12 +89,14 @@ public final class ExecutionQueue {
     public final class Admission implements AutoCloseable {
         private final long started;
         private final long budget;
+        private final boolean exclusiveAdmission;
         private final AtomicBoolean used = new AtomicBoolean();
         private State state = State.RESERVED;
 
-        private Admission(long started, long budget) {
+        private Admission(long started, long budget, boolean exclusiveAdmission) {
             this.started = started;
             this.budget = budget;
+            this.exclusiveAdmission = exclusiveAdmission;
         }
 
         public <T> T execute(Function<Duration, T> operation) {
@@ -181,6 +194,9 @@ public final class ExecutionQueue {
                 waiting.remove(this);
                 state = State.CLOSED;
                 admitted--;
+                if (exclusiveAdmission) {
+                    exclusive = false;
+                }
                 changed.signalAll();
             }
         }

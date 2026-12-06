@@ -22,7 +22,7 @@ public record EvaluationResult(
         Objects.requireNonNull(gradingIntegrity, "gradingIntegrity");
         testResults = List.copyOf(testResults);
         long accepted = testResults.stream().filter(result -> result.status() == TestVerdict.ACCEPTED).count();
-        if (totalTests < 1 || totalTests > 50 || totalTests != testResults.size()
+        if (totalTests < 1 || totalTests > 200 || totalTests != testResults.size()
                 || passedTests != accepted || (status == Verdict.ACCEPTED && passedTests != totalTests)) {
             throw new IllegalArgumentException("Evaluation summary must match the individual test results");
         }
@@ -35,7 +35,8 @@ public record EvaluationResult(
         }
         boolean validBenchmark = status == Verdict.ACCEPTED
                 ? benchmark.state() == BenchmarkState.SUCCEEDED || benchmark.state() == BenchmarkState.FAILED
-                : benchmark.state() == BenchmarkState.SKIPPED;
+                    || (benchmark.state() == BenchmarkState.SKIPPED && benchmark.reason() == BenchmarkReason.PLANNED_LOBBY_RANKING)
+                : benchmark.state() == BenchmarkState.SKIPPED && benchmark.reason() == BenchmarkReason.EVALUATION_NOT_ACCEPTED;
         if (!validBenchmark) {
             throw new IllegalArgumentException("Submit benchmark state must match the evaluation verdict");
         }

@@ -554,17 +554,18 @@ Active and waiting limits are deployment configuration, not participant request 
 | Property | Environment variable | Default | Meaning |
 | --- | --- | --- | --- |
 | `runner.execution.max-active` | `RUNNER_EXECUTION_MAX_ACTIVE` | `2` | Active operations, currently `1` or `2` |
-| `runner.execution.max-pending` | `RUNNER_EXECUTION_MAX_PENDING` | `10` | Maximum number of waiting operations, excluding active executions |
+| `runner.execution.max-pending` | `RUNNER_EXECUTION_MAX_PENDING` | `0` | Maximum number of waiting operations, excluding active executions |
 
-For example, set `RUNNER_EXECUTION_MAX_PENDING=20` in the runner process environment
-before starting it. Restart the runner to apply a change. Setting `0` disables
-waiting, so a request arriving when all active slots are occupied is rejected immediately.
+By default, the runner returns 429 with `Retry-After` when both slots are occupied.
+The backend keeps waiting Submit jobs in its durable queue and retries admission.
+Set `RUNNER_EXECUTION_MAX_PENDING` only if a deployment intentionally needs a
+process-local waiting queue. Restart the runner to apply a change.
 The pending limit must be nonnegative, and active plus pending capacity must not exceed `2147483647`. Negative, nonnumeric,
 out-of-range and unknown `runner.execution` settings prevent startup.
 
 This range prevents invalid semaphore capacity and is not a verified deployment
 sizing recommendation. A larger queue does not increase throughput or the number
-of active executions. Waiting still counts towards the 60-second Run deadline.
+of active executions. Waiting still counts towards the 60-second Run and 180-second Submit deadlines.
 Choose capacity using measured execution times and available resources. Judge0 image 1.2.0 supports two processes in one worker container. Fresh configuration defaults to `COUNT=2` and `RUNNER_EXECUTION_MAX_ACTIVE=2`. Existing private `judge0.conf` files are preserved, so update their `COUNT` setting to `2` before using the default two-slot runner. For serial operation, explicitly set both limits to `1`. A communication failure still quarantines new work globally, while operations already active are allowed to finish. Do not start multiple worker containers or multiple runner instances with this local-only queue. The supported active limit is currently `1` or `2`.
 
 An unconfirmed execution or cleanup failure quarantines the pipeline. Further Runs

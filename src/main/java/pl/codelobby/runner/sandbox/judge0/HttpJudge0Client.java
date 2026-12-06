@@ -32,13 +32,15 @@ import static pl.codelobby.runner.sandbox.judge0.Judge0ClientException.Reason;
 public final class HttpJudge0Client implements Judge0Client {
 
     private static final int MULTI_FILE_LANGUAGE_ID = 89;
-    private static final int MAX_ARCHIVE_BYTES = 2_000_000;
+    private static final int MAX_ARCHIVE_BYTES = 8_000_000;
     private static final int MAX_TOKEN_RESPONSE_BYTES = 4096;
     private static final int MAX_RESULT_RESPONSE_BYTES = 300000;
     private static final String RESULT_FIELDS = "token,status,stdout,stderr,compile_output,message,"
             + "time,wall_time,memory,exit_code,exit_signal";
     private static final String METADATA_FIELDS = "token,status,time,wall_time,memory,exit_code,exit_signal";
+    private static final int LARGE_HOST_REPORT_KIB = 4096;
     private final HttpClient http;
+    private final boolean largeHostReports;
     private final Judge0Properties properties;
     private final JsonMapper mapper = JsonMapper.builder()
             .enable(StreamReadFeature.STRICT_DUPLICATE_DETECTION)
@@ -46,7 +48,12 @@ public final class HttpJudge0Client implements Judge0Client {
             .build();
 
     public HttpJudge0Client(HttpClient http, Judge0Properties properties) {
+        this(http, properties, false);
+    }
+
+    public HttpJudge0Client(HttpClient http, Judge0Properties properties, boolean largeHostReports) {
         this.http = Objects.requireNonNull(http, "http");
+        this.largeHostReports = largeHostReports;
         this.properties = Objects.requireNonNull(properties, "properties");
     }
 
@@ -66,12 +73,23 @@ public final class HttpJudge0Client implements Judge0Client {
 
     @Override
     public Judge0SubmissionToken submitProject(byte[] archive, ExecutionLimits limits, Duration timeout) {
+        return submitProject(archive, limits, timeout, false);
+    }
+
+    @Override
+    public Judge0SubmissionToken submitHostProject(byte[] archive, ExecutionLimits limits, Duration timeout) {
+        return submitProject(archive, limits, timeout, largeHostReports);
+    }
+
+    private Judge0SubmissionToken submitProject(byte[] archive, ExecutionLimits limits, Duration timeout,
+                                                 boolean allowLargeHostReport) {
         if (archive == null || archive.length == 0 || archive.length > MAX_ARCHIVE_BYTES) {
             throw new IllegalArgumentException("Invalid Judge0 project archive size");
         }
         Judge0Submission.validateLimits(limits);
         var fields = executionFields(MULTI_FILE_LANGUAGE_ID, limits);
         fields.put("additional_files", Base64.getEncoder().encodeToString(archive));
+        if (allowLargeHostReport) fields.put("max_file_size", LARGE_HOST_REPORT_KIB);
         return submit(fields, boundedTimeout(timeout, properties.requestTimeout()));
     }
 

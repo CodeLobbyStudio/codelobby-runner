@@ -14,6 +14,11 @@ public interface Judge0Client {
 
     Judge0SubmissionToken submitProject(byte[] archive, ExecutionLimits limits, Duration timeout);
 
+    /** Only the isolated host test generator can request a larger report file. */
+    default Judge0SubmissionToken submitHostProject(byte[] archive, ExecutionLimits limits, Duration timeout) {
+        return submitProject(archive, limits, timeout);
+    }
+
     Judge0SuiteReport getSuiteReport(Judge0SubmissionToken token, Duration timeout);
 
     Judge0Result awaitResult(Judge0SubmissionToken token, Duration timeout);

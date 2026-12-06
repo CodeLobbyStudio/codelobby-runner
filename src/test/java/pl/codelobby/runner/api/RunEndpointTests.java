@@ -197,7 +197,7 @@ class RunEndpointTests {
         assertError(response, 400, "INVALID_SOURCE_FILES", false);
         assertThat(response.body()).doesNotContain("private-source");
         var json = mapper.readTree(body).asObject();
-        json.get("submissionFiles").get(0).asObject().put("content", "x".repeat(131073));
+        json.get("submissionFiles").get(0).asObject().put("content", "x".repeat(262145));
         assertError(post(mapper.writeValueAsString(json)), 413, "PAYLOAD_TOO_LARGE", false);
         assertThat(executor.calls.get()).isZero();
     }
@@ -314,7 +314,7 @@ class RunEndpointTests {
         json.get("taskFiles").get(2).asObject().put("type", "HIDDEN_TEST").put("content", hiddenTest);
         assertError(post(mapper.writeValueAsString(json)), 400, "INVALID_REQUEST", false);
         json = mapper.readTree(sensitiveRequest).asObject();
-        json.get("submissionFiles").get(0).asObject().put("content", oversized + "x".repeat(131073));
+        json.get("submissionFiles").get(0).asObject().put("content", oversized + "x".repeat(262145));
         assertError(post(mapper.writeValueAsString(json)), 413, "PAYLOAD_TOO_LARGE", false);
         assertThat(executor.calls.get()).isZero();
 

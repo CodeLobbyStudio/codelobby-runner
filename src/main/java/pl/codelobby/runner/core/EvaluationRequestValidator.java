@@ -48,9 +48,9 @@ final class EvaluationRequestValidator {
     private static final int MAX_PATH_LENGTH = 240;
     private static final int MAX_FILES = 50;
     private static final int MAX_SUITES = 50;
-    private static final int MAX_CASES = 50;
-    private static final int MAX_FILE_BYTES = 131072;
-    private static final int MAX_PROJECT_BYTES = 1048576;
+    private static final int MAX_CASES = 200;
+    private static final int MAX_FILE_BYTES = 262144;
+    private static final int MAX_PROJECT_BYTES = 2097152;
     private static final Pattern SEGMENT = Pattern.compile("[A-Za-z0-9_-][A-Za-z0-9_.-]*");
     private static final Pattern DEVICE_NAME = Pattern.compile("CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9]");
     private static final Pattern IDENTIFIER = Pattern.compile("[A-Za-z0-9][A-Za-z0-9._:-]{0,127}");

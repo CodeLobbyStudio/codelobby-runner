@@ -45,7 +45,7 @@ public final class InternalApiFilter extends OncePerRequestFilter {
     protected void doFilterInternal(HttpServletRequest request, HttpServletResponse response, FilterChain chain)
             throws ServletException, IOException {
         response.setHeader("Cache-Control", "no-store");
-        if (request.getContentLengthLong() > RunController.MAX_REQUEST_BYTES) {
+        if (request.getContentLengthLong() > InternalJsonRequestReader.limitFor(request.getServletPath())) {
             reject(response, 413, new ApiError("PAYLOAD_TOO_LARGE", "Payload too large.", false));
             return;
         }

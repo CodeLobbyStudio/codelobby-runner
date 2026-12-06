@@ -61,11 +61,17 @@ participant classes with the same argument vectors, recheck external equality,
 exclude host generation/compilation, and retain two warmup/five measured rounds.
 Reported CPU/memory cover the participant sandbox, including invocation/serialization.
 
-Transport is a bounded primitive binary protocol compressed with gzip. Report size
-is bounded by the engine's existing capture limit; decoded vectors are bounded
-to 32 MiB per request, arrays to 200,000 elements and compiled artifacts to 8 MiB.
-No engine image change or new credential is required. The existing private artifact
-key and cleanup endpoint are required for Run as well as Submit.
+The Java manifest can contain 200 test cases across all suites. File and project
+limits are 256 KiB per UTF-8 file and 2 MiB after overlay. Decoded vectors are
+bounded to 32 MiB per request and a single array to 200,000 elements.
+
+The default Judge0 profile still accepts reports up to 1 MB. For more data, add
+`-f compose.large-tests.yaml` after the existing development Compose files,
+set `MAX_MAX_FILE_SIZE=4096` in the private Judge0 config, and keep
+`MAX_FILE_SIZE=1024`. Launch Runner with `JUDGE0_LARGE_HOST_REPORTS=true`.
+The host case generator can then report up to 4,000,000 compressed bytes per
+suite. Participant executions keep the ordinary file size limit. The existing
+private artifact key and cleanup endpoint are required in both profiles.
 
 ## Migration and verification
 
@@ -87,3 +93,35 @@ $env:CODELOBBY_TEST_ISOLATED_JUDGE0 = 'true'
 The live test uses a newly generated hidden ID/input, checks a correct solution
 including a real benchmark, rejects an incorrect solution and rejects a program
 which overwrites the report and halts with exit code zero.
+
+## Speed ranking pilot
+
+Enable `RUNNER_SPEED_RANKING_ENABLED=true` on a dedicated Runner with Submit
+enabled. Use `compose.speed-ranking.yaml` after the standard Compose files
+and set `CODELOBBY_SPEED_CPU` to the logical CPU reserved for the benchmark
+engine. The overlay confines Isolate's cgroup subtree to that CPU. Reserve its
+physical core on the Linux host and keep the SMT sibling free of competing
+workloads. A pinned WSL guest CPU supports local verification. Production
+qualification needs representative independent sessions on the target hardware.
+
+The authenticated freeze endpoint validates the reference solution on the
+frozen cases before returning the private snapshots. Frozen Run and Submit
+decode the same cases and retain external comparison. A ranked Submit performs
+correctness grading immediately. Its official timing comes from the lobby job.
+
+The ranking worker takes exclusive admission and compiles each distinct
+effective project once. It uses the frozen hidden suite as the performance
+workload when present, otherwise the public suite. Identical projects share
+measurements. The worker rechecks outputs during each benchmark execution.
+CPU measurements cover the contestant sandbox including JVM startup and
+serialization. The reference is measured before and after each randomized
+round. An unstable reference or an unverified result makes the table unavailable.
+
+The scorer uses 24 valid rounds, reference-normalized median intervals and a
+margin fixed from a separate calibration of 12 stable pairs of reference runs.
+Calibration makes up to 48 attempts. Scoring can discard up to 48 rounds
+without changing the 24-round sample size. Both stages discard blocks whose
+reference times differ by more than 22%. The joint interval target is 98%
+under the assumptions of the order-statistic intervals. It is not a measured
+98% rate across tasks or machines. A reported rank range retains every place
+consistent with the confirmed comparisons.

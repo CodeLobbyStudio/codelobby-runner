@@ -124,6 +124,7 @@ public final class IsolatedJavaExecutor implements EvaluationExecutor {
             throw invalidSnapshot("Frozen suite manifest does not match");
         }
         var cases = new HashMap<String, List<IsolatedCases.Case>>();
+        var ids = new HashSet<String>();
         long bytes = 0;
         try {
             for (var suite : suites) {
@@ -133,6 +134,7 @@ public final class IsolatedJavaExecutor implements EvaluationExecutor {
                 var report = Base64.getDecoder().decode(encoded);
                 if (report.length > 4_000_000) throw new IOException("Report size");
                 var decoded = IsolatedCases.host(report, suite, method);
+                checkCaseIds(ids, decoded);
                 bytes += IsolatedCases.weight(decoded);
                 if (bytes > 32L * 1024 * 1024) throw new IOException("Request vector limit");
                 cases.put(suite.suiteId(), decoded);
@@ -295,6 +297,7 @@ public final class IsolatedJavaExecutor implements EvaluationExecutor {
             ExecutionLimits limits, State state, boolean capture,
             Map<String, List<IsolatedCases.Case>> frozen) {
         var results = new ArrayList<TestResult>();
+        var ids = new HashSet<String>();
         Verdict overall = Verdict.ACCEPTED;
         for (var suite : suites) {
             JavaMethodExecution execution = (JavaMethodExecution) suite.execution();
@@ -308,6 +311,11 @@ public final class IsolatedJavaExecutor implements EvaluationExecutor {
                 } catch (IOException failure) {
                     throw invalidSnapshot("INVALID_ISOLATED_HOST_TESTS");
                 }
+            }
+            try {
+                checkCaseIds(ids, cases);
+            } catch (IOException failure) {
+                throw invalidSnapshot("INVALID_ISOLATED_HOST_TESTS");
             }
             var participant =
                     new ArrayList<>(
@@ -337,7 +345,7 @@ public final class IsolatedJavaExecutor implements EvaluationExecutor {
             int cpu = (int) Math.floor(limits.cpuTimeMs() - state.cpu);
             int wall = (int) Math.floor(limits.wallTimeMs() - state.wall);
             if (cpu < 1 || wall < 1) {
-                results.addAll(notRun(suite));
+                results.addAll(notRun(suite, cases));
                 overall = SuiteEvaluation.higherPriority(overall, Verdict.TIME_LIMIT_EXCEEDED);
                 continue;
             }
@@ -352,7 +360,7 @@ public final class IsolatedJavaExecutor implements EvaluationExecutor {
                                     Math.min(cpu, wall), wall, limits.memoryLimitBytes()),
                             state);
             Verdict verdict = verdict(run.engine());
-            List<TestResult> tests = notRun(suite);
+            List<TestResult> tests = notRun(suite, cases);
             try {
                 if (verdict == Verdict.ACCEPTED) {
                     if (!available(run.report())) verdict = Verdict.EXECUTION_ERROR;
@@ -546,12 +554,18 @@ public final class IsolatedJavaExecutor implements EvaluationExecutor {
         };
     }
 
-    private static List<TestResult> notRun(TestSuite suite) {
-        return suite.cases().stream()
+    private static void checkCaseIds(Set<String> ids, List<IsolatedCases.Case> cases) throws IOException {
+        for (var test : cases) {
+            if (!ids.add(test.id()) || ids.size() > 200) throw new IOException("Invalid aggregate case manifest");
+        }
+    }
+
+    private static List<TestResult> notRun(TestSuite suite, List<IsolatedCases.Case> cases) {
+        return cases.stream()
                 .map(
                         c ->
                                 new TestResult(
-                                        c.testId(),
+                                        c.id(),
                                         suite.suiteId(),
                                         suite.visibility(),
                                         TestVerdict.NOT_RUN,

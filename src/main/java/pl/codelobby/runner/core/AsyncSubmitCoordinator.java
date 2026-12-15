@@ -161,7 +161,8 @@ public final class AsyncSubmitCoordinator implements AutoCloseable {
                     reservation.remainingTime();
                     if (failure instanceof RunDeadlineExceededException) {
                         error = deadlineError();
-                    } else if (failure instanceof ExecutionUnavailableException) {
+                    } else if (failure instanceof ExecutionUnavailableException
+                            || failure instanceof HostCompilationTimeoutException) {
                         error = unavailableError();
                     } else if (failure instanceof RequestValidationException validation) {
                         error = new JobError(validation.code().name(), "Invalid evaluation request.", false);

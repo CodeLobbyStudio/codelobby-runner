@@ -23,6 +23,15 @@ class ExecutionQueueTests {
     private final AtomicLong clock = new AtomicLong();
 
     @Test
+    void acceptsNewWorkAfterAConfirmedHostCompilerTimeout() {
+        var queue = new ExecutionQueue(0);
+        assertThatThrownBy(() -> queue.execute(TIMEOUT, remaining -> {
+            throw new HostCompilationTimeoutException();
+        })).isInstanceOf(HostCompilationTimeoutException.class);
+        assertThatCode(() -> queue.execute(TIMEOUT, remaining -> "next")).doesNotThrowAnyException();
+    }
+
+    @Test
     void boundsActiveCapacityAndReleasesItAfterSuccess() throws Exception {
         var queue = new ExecutionQueue(0, clock::get);
         var entered = new CountDownLatch(1);

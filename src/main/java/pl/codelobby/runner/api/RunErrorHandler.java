@@ -9,6 +9,7 @@ import org.springframework.web.servlet.resource.NoResourceFoundException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
 import pl.codelobby.runner.core.ExecutionUnavailableException;
+import pl.codelobby.runner.core.HostCompilationTimeoutException;
 import pl.codelobby.runner.core.EvaluationJobNotFoundException;
 import pl.codelobby.runner.core.JobStoreFullException;
 import pl.codelobby.runner.core.SubmissionIdConflictException;
@@ -45,7 +46,7 @@ public class RunErrorHandler {
         return error(406, "INVALID_REQUEST", "Unsupported response media type.", false);
     }
 
-    @ExceptionHandler(ExecutionUnavailableException.class)
+    @ExceptionHandler({ExecutionUnavailableException.class, HostCompilationTimeoutException.class})
     ResponseEntity<ApiError> unavailable() {
         return ResponseEntity.status(503).header("Cache-Control", "no-store").header("Retry-After", "1")
                 .body(new ApiError("EXECUTION_UNAVAILABLE", "Execution unavailable.", true));

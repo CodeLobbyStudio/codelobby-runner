@@ -131,7 +131,7 @@ public final class ExecutionQueue {
                 var timeLeft = Duration.ofNanos(remainingNanos());
                 try {
                     return operation.apply(timeLeft);
-                } catch (RequestValidationException exception) {
+                } catch (RequestValidationException | HostCompilationTimeoutException exception) {
                     throw exception;
                 } catch (RuntimeException | Error exception) {
                     lock.lock();

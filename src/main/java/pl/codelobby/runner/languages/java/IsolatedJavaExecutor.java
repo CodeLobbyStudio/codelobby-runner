@@ -16,6 +16,7 @@ import java.util.function.Supplier;
  */
 public final class IsolatedJavaExecutor implements EvaluationExecutor {
     private static final String MAIN = "codelobby.internal.MethodMain";
+    private static final String COMPILER_TIMEOUT = "Compilation time limit exceeded.";
     private final Judge0Client client;
     private final Supplier<Judge0ArtifactStore> artifacts;
     private final JavaSuiteArchive archives = new JavaSuiteArchive();
@@ -215,6 +216,8 @@ public final class IsolatedJavaExecutor implements EvaluationExecutor {
     private static final class State {
         final long deadline;
         double buildCpu, buildWall, cpu, wall;
+        double hostBuildCpu, hostBuildWall;
+        boolean retriedHostCompilation;
         long memory;
         long vectorBytes, artifactBytes;
         final List<Prepared> repeats = new ArrayList<>();
@@ -256,16 +259,36 @@ public final class IsolatedJavaExecutor implements EvaluationExecutor {
                 resource("Cases.java")));
         var plan = new JavaSuitePlan(suite.suiteId(), execution.mainClass(), host,
                 suite.cases().stream().map(TestCaseDefinition::testId).toList());
-        var generated = execute(archives.isolated(plan, buildCpu(state), buildWall(state), null),
-                new ExecutionLimits(2000, 5000, limits.memoryLimitBytes()), state, true);
-        try {
-            if (verdict(generated.engine()) != Verdict.ACCEPTED || !available(generated.report())) {
-                throw invalidSnapshot("INVALID_ISOLATED_HOST_TESTS");
+        while (true) {
+            int hostCpuBudget = state.retriedHostCompilation ? 30_000 : 20_000;
+            int hostWallBudget = state.retriedHostCompilation ? 60_000 : 40_000;
+            if (hostCpuBudget - state.hostBuildCpu < 1 || hostWallBudget - state.hostBuildWall < 1) {
+                throw new HostCompilationTimeoutException();
             }
-            return generated.report().content();
-        } finally {
-            delete(generated.token(), state);
+            int compileCpu = budget(Math.min(10_000, hostCpuBudget - state.hostBuildCpu));
+            int compileWall = budget(Math.min(20_000, hostWallBudget - state.hostBuildWall));
+            var generated = execute(archives.isolated(plan, compileCpu, compileWall, null),
+                    new ExecutionLimits(2000, 5000, limits.memoryLimitBytes()), state, true);
+            try {
+                if (verdict(generated.engine()) == Verdict.ACCEPTED && available(generated.report())) {
+                    return generated.report().content();
+                }
+                if (generated.engine().status() != Judge0Status.COMPILATION_ERROR
+                        || !hostCompilerTimedOut(generated, state)) {
+                    throw invalidSnapshot("INVALID_ISOLATED_HOST_TESTS");
+                }
+                if (state.retriedHostCompilation) throw new HostCompilationTimeoutException();
+                state.retriedHostCompilation = true;
+            } finally {
+                delete(generated.token(), state);
+            }
         }
+    }
+
+    private boolean hostCompilerTimedOut(Execution generated, State state) {
+        var compilerResult = client.awaitResult(generated.token(), state.left());
+        return generated.token().equals(compilerResult.token()) && compilerResult.compileOutput() != null
+                && COMPILER_TIMEOUT.equals(compilerResult.compileOutput().strip());
     }
 
     private Evaluation evaluate(List<TestSuite> suites, List<PreparedSourceFile> files,
@@ -463,8 +486,13 @@ public final class IsolatedJavaExecutor implements EvaluationExecutor {
             if (!token.equals(engine.token())
                     || !engine.status().finished()
                     || report.compilation() == null) throw new ExecutionUnavailableException();
-            state.buildCpu += report.compilation().cpuTimeMs();
-            state.buildWall += report.compilation().wallTimeMs();
+            if (hostGenerator) {
+                state.hostBuildCpu += report.compilation().cpuTimeMs();
+                state.hostBuildWall += report.compilation().wallTimeMs();
+            } else {
+                state.buildCpu += report.compilation().cpuTimeMs();
+                state.buildWall += report.compilation().wallTimeMs();
+            }
             // Cleanup receipt is outside both sandboxes. A terminal engine state alone is
             // insufficient.
             try {

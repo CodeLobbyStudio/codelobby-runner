@@ -255,7 +255,9 @@ class RunEndpointTests {
     @Test
     void mapsEngineDeadlineAndQueueFailuresToSafeContractErrors() throws Exception {
         executor.failure = new RunDeadlineExceededException();
-        assertError(post(body), 504, "REQUEST_DEADLINE_EXCEEDED", true);
+        var expired = post(body);
+        assertError(expired, 504, "REQUEST_DEADLINE_EXCEEDED", true);
+        assertThat(expired.headers().firstValue("Retry-After")).contains("1");
         executor.failure = new RunQueueFullException();
         var full = post(body);
         assertError(full, 429, "QUEUE_CAPACITY_EXCEEDED", true);

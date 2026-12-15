@@ -27,13 +27,17 @@ final class SpeedRankingController {
     private final InternalJsonRequestReader reader = new InternalJsonRequestReader();
     private final SpeedRankingJobs jobs;
     private final ExecutionQueue queue;
+    /** Pre-ranking correctness checks (freeze, check-references) on the ordinary Submit engine. */
     private final IsolatedJavaExecutor executor;
+    /** Measured ranking jobs, on the optional dedicated ranking engine and its admission queue. */
+    private final SpeedRankingEngine ranking;
 
     SpeedRankingController(ExecutionQueue queue, @Qualifier("submitExecutor") EvaluationExecutor executor,
-            SpeedRankingJobs jobs) {
+            SpeedRankingEngine ranking, SpeedRankingJobs jobs) {
         if (!(executor instanceof IsolatedJavaExecutor isolated)) throw new ExecutionUnavailableException();
         this.queue = queue;
         this.executor = isolated;
+        this.ranking = ranking;
         this.jobs = jobs;
     }
 
@@ -49,7 +53,7 @@ final class SpeedRankingController {
     ResponseEntity<SpeedRankingJobs.Job> start(HttpServletRequest request)
             throws IOException, HttpMediaTypeNotSupportedException {
         var input = reader.read(request, SpeedRankingRequest.class, InternalJsonRequestReader.RANKING_REQUEST_BYTES);
-        var job = jobs.start(input, executor);
+        var job = jobs.start(input, ranking);
         return ResponseEntity.status(job.result() == null ? 202 : 200)
                 .header("Cache-Control", "no-store").body(job);
     }

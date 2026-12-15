@@ -362,6 +362,8 @@ the real HTTP health endpoint without external services.
 | `JUDGE0_REQUEST_TIMEOUT` | `10s` | Limit for one HTTP request |
 | `JUDGE0_POLL_INTERVAL` | `500ms` | Interval between result queries |
 | `JUDGE0_RESULT_TIMEOUT` | `60s` | Overall wait for one engine submission result |
+| `JUDGE0_AUTHN_TOKEN` | empty; no header | Judge0 `AUTHN_TOKEN`, sent as `X-Auth-Token` on every engine request. Visible ASCII only, never logged |
+| `JUDGE0_RANKING_URL` | empty; same as `JUDGE0_URL` | Separate Judge0 origin for speed-ranking jobs, validated like `JUDGE0_URL` |
 
 Judge0 settings are bound to `Judge0Properties` and validated at startup. Durations
 must be at least `1ms`, with connect timeout no greater than request timeout,
@@ -553,12 +555,14 @@ Active and waiting limits are deployment configuration, not participant request 
 
 | Property | Environment variable | Default | Meaning |
 | --- | --- | --- | --- |
-| `runner.execution.max-active` | `RUNNER_EXECUTION_MAX_ACTIVE` | `2` | Active operations, currently `1` or `2` |
-| `runner.execution.max-pending` | `RUNNER_EXECUTION_MAX_PENDING` | `0` | Maximum number of waiting operations, excluding active executions |
+| `runner.execution.max-active` | `RUNNER_EXECUTION_MAX_ACTIVE` | `2` | Active operations, `1` to `8`; keep equal to the Judge0 worker count |
+| `runner.execution.max-pending` | `RUNNER_EXECUTION_MAX_PENDING` | `16` | Maximum number of waiting operations, excluding active executions |
 
-By default, the runner returns 429 with `Retry-After` when both slots are occupied.
+Operations beyond the active limit wait in FIFO order for a free slot within their
+own deadline. The runner returns 429 with `Retry-After` only when every active slot
+and the whole pending queue are taken.
 The backend keeps waiting Submit jobs in its durable queue and retries admission.
-Set `RUNNER_EXECUTION_MAX_PENDING` only if a deployment intentionally needs a
+Set `RUNNER_EXECUTION_MAX_PENDING=0` to restore fail-fast admission without a
 process-local waiting queue. Restart the runner to apply a change.
 The pending limit must be nonnegative, and active plus pending capacity must not exceed `2147483647`. Negative, nonnumeric,
 out-of-range and unknown `runner.execution` settings prevent startup.
@@ -566,7 +570,7 @@ out-of-range and unknown `runner.execution` settings prevent startup.
 This range prevents invalid semaphore capacity and is not a verified deployment
 sizing recommendation. A larger queue does not increase throughput or the number
 of active executions. Waiting still counts towards the 60-second Run and 180-second Submit deadlines.
-Choose capacity using measured execution times and available resources. Judge0 image 1.2.0 supports two processes in one worker container. Fresh configuration defaults to `COUNT=2` and `RUNNER_EXECUTION_MAX_ACTIVE=2`. Existing private `judge0.conf` files are preserved, so update their `COUNT` setting to `2` before using the default two-slot runner. For serial operation, explicitly set both limits to `1`. A communication failure still quarantines new work globally, while operations already active are allowed to finish. Do not start multiple worker containers or multiple runner instances with this local-only queue. The supported active limit is currently `1` or `2`.
+Choose capacity using measured execution times and available resources. Judge0 image 1.2.0 supports two processes in one worker container. Fresh configuration defaults to `COUNT=2` and `RUNNER_EXECUTION_MAX_ACTIVE=2`. Existing private `judge0.conf` files are preserved, so update their `COUNT` setting to `2` before using the default two-slot runner. For serial operation, explicitly set both limits to `1`. A communication failure still quarantines new work globally, while operations already active are allowed to finish. Do not start multiple worker containers or multiple runner instances with this local-only queue. The supported active limit is `1` to `8`.
 
 An unconfirmed execution or cleanup failure quarantines the pipeline. Further Runs
 receive 503. To recover locally, stop or restart the Judge0 workers and verify

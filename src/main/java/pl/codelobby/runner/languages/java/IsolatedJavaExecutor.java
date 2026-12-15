@@ -149,7 +149,17 @@ public final class IsolatedJavaExecutor implements EvaluationExecutor {
         return new RequestValidationException(ValidationErrorCode.INVALID_REQUEST, message);
     }
 
+    /** Standalone ranking with a private single-slot admission (no other work shares it). */
     public SpeedRankingResult rank(SpeedRankingRequest ranking, Duration left) {
+        return rank(ranking, left, new ExecutionQueue(1, 0));
+    }
+
+    /**
+     * Compiling and rechecking programs use ordinary {@code lane} admission; each measured round is one
+     * exclusive admission, so it runs alone on the engine but never holds it between measurements.
+     */
+    public SpeedRankingResult rank(SpeedRankingRequest ranking, Duration left, ExecutionQueue lane) {
+        Objects.requireNonNull(lane, "lane");
         var request = ranking.reference().request();
         new SubmitRequestValidator().validate(request);
         requireMethods(request.testSuites());
@@ -164,7 +174,7 @@ public final class IsolatedJavaExecutor implements EvaluationExecutor {
             groups.computeIfAbsent(files, ignored -> new ArrayList<>()).add(entrant.submissionId());
         }
         var programs = new LinkedHashMap<List<Long>, List<Prepared>>();
-        var reference = prepareRanking(request, time, frozen, workload);
+        var reference = lane.executeInternal(time.left(), ignored -> prepareRanking(request, time, frozen, workload));
         if (reference.isEmpty()) return SpeedRankingResult.unavailable(0, 0, "REFERENCE_FAILED");
         long archiveBytes = archiveBytes(reference);
         var refFiles = request.submissionFiles().stream().sorted(sorted).toList();
@@ -172,7 +182,8 @@ public final class IsolatedJavaExecutor implements EvaluationExecutor {
             var edits = group.getKey();
             var solution = new SubmitRequest(request.submissionId(), request.taskVersionId(),
                     request.language(), request.taskFiles(), edits, request.testSuites(), request.limits());
-            var prepared = edits.equals(refFiles) ? reference : prepareRanking(solution, time, frozen, workload);
+            var prepared = edits.equals(refFiles) ? reference : lane.executeInternal(time.left(),
+                    ignored -> prepareRanking(solution, time, frozen, workload));
             if (prepared.isEmpty()) return SpeedRankingResult.unavailable(0, 0, "SOLUTION_RECHECK_FAILED");
             if (prepared != reference) archiveBytes += archiveBytes(prepared);
             if (archiveBytes > 160L * 1024 * 1024) {
@@ -180,7 +191,7 @@ public final class IsolatedJavaExecutor implements EvaluationExecutor {
             }
             programs.put(List.copyOf(group.getValue()), prepared);
         }
-        return rankPrepared(ranking.id(), time, request.limits(), reference, programs);
+        return rankPrepared(ranking.id(), time, request.limits(), reference, programs, lane);
     }
 
     private List<Prepared> prepareRanking(SubmitRequest request, State time,
@@ -199,12 +210,13 @@ public final class IsolatedJavaExecutor implements EvaluationExecutor {
     }
 
     private SpeedRankingResult rankPrepared(String id, State time, ExecutionLimits limits,
-            List<Prepared> reference, Map<List<Long>, List<Prepared>> programs) {
+            List<Prepared> reference, Map<List<Long>, List<Prepared>> programs, ExecutionQueue lane) {
         var random = new Random(UUID.fromString(id).getMostSignificantBits());
-        return SpeedRanking.benchmark(reference, programs, random, program -> {
-            var round = measureRound(program, limits, time);
-            return round.reason() == null ? round.cpu() : Double.NaN;
-        });
+        return SpeedRanking.benchmark(reference, programs, random,
+                program -> lane.executeExclusive(time.left(), ignored -> {
+                    var round = measureRound(program, limits, time);
+                    return round.reason() == null ? round.cpu() : Double.NaN;
+                }));
     }
 
     private record Evaluation(Verdict status, List<TestResult> tests) {}

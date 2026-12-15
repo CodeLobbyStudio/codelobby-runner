@@ -57,9 +57,11 @@ public class RunErrorHandler {
         return exception.reason() == Judge0ClientException.Reason.TIMEOUT ? deadline() : unavailable();
     }
 
+    /** Also the answer when the wait for an execution slot used up the budget: retry later. */
     @ExceptionHandler(RunDeadlineExceededException.class)
     ResponseEntity<ApiError> deadline() {
-        return error(504, "REQUEST_DEADLINE_EXCEEDED", "Request deadline exceeded.", true);
+        return ResponseEntity.status(504).header("Cache-Control", "no-store").header("Retry-After", "1")
+                .body(new ApiError("REQUEST_DEADLINE_EXCEEDED", "Request deadline exceeded.", true));
     }
 
     @ExceptionHandler(EvaluationJobNotFoundException.class)

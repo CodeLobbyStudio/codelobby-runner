@@ -401,8 +401,8 @@ uses `http://127.0.0.1:8081` by default. No registry login or image build is nee
 Start the backend and frontend according to their selected revisions' READMEs.
 This command starts only the engine and runner, not the other repositories.
 Default admission is two active operations across the runner instance, shared
-by Run and Submit. Pending Submit jobs stay in the backend queue when Runner
-returns 429. Set `RUNNER_EXECUTION_MAX_PENDING` to enable waiting inside Runner.
+by Run and Submit. Up to 16 further operations wait inside Runner (FIFO,
+within their deadlines); `RUNNER_EXECUTION_MAX_PENDING` sets that limit.
 Keep engine COUNT aligned with the chosen active capacity. Existing private
 configuration is preserved, including an older COUNT=1 setting.
 

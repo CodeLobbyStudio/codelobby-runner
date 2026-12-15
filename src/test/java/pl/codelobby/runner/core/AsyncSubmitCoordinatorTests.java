@@ -155,7 +155,8 @@ class AsyncSubmitCoordinatorTests {
         });
         await(runEntered);
         coordinator.submit(request("job"));
-        time.set(Duration.ofSeconds(180).toNanos());
+        // A queued grading job may outwait its run budget; only the queue limit expires it.
+        time.set(SubmitAdmission.QUEUE_WAIT.toNanos());
         deadlines.expireAll();
         var failed = awaitState("job", JobState.FAILED);
         assertThat(failed.startedAt()).isNull();

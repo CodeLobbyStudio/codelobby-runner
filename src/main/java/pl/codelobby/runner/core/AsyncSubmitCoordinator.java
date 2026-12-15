@@ -25,6 +25,8 @@ public final class AsyncSubmitCoordinator implements AutoCloseable {
     private final SubmitRequestValidator validator = new SubmitRequestValidator();
     private final EvaluationJobStore store;
     private final SubmitAdmission admission;
+    private final ExecutionQueue queue;
+    private final GradeStatistics statistics;
     private final EvaluationExecutor evaluator;
     private final ThreadPoolExecutor workers;
     private final ScheduledThreadPoolExecutor deadlines;
@@ -33,8 +35,10 @@ public final class AsyncSubmitCoordinator implements AutoCloseable {
     private boolean closed;
 
     public AsyncSubmitCoordinator(EvaluationJobStore store, ExecutionQueue queue, EvaluationExecutor evaluator) {
+        // One worker per active slot (at least two), so every configured Judge0 worker can be used.
         this(store, queue, evaluator,
-                new ThreadPoolExecutor(2, 2, 0, TimeUnit.MILLISECONDS, new ArrayBlockingQueue<>(100),
+                new ThreadPoolExecutor(workerCount(queue), workerCount(queue), 0, TimeUnit.MILLISECONDS,
+                        new ArrayBlockingQueue<>(100),
                         threadFactory("runner-submit"), new ThreadPoolExecutor.AbortPolicy()),
                 new ScheduledThreadPoolExecutor(1, threadFactory("runner-submit-deadline")));
     }
@@ -42,7 +46,9 @@ public final class AsyncSubmitCoordinator implements AutoCloseable {
     AsyncSubmitCoordinator(EvaluationJobStore store, ExecutionQueue queue, EvaluationExecutor evaluator,
             ThreadPoolExecutor workers, ScheduledThreadPoolExecutor deadlines) {
         this.store = Objects.requireNonNull(store, "store");
-        this.admission = new SubmitAdmission(store, Objects.requireNonNull(queue, "queue"));
+        this.queue = Objects.requireNonNull(queue, "queue");
+        this.admission = new SubmitAdmission(store, queue);
+        this.statistics = new GradeStatistics(queue.activeCapacity() > 1);
         this.evaluator = Objects.requireNonNull(evaluator, "evaluator");
         this.workers = Objects.requireNonNull(workers, "workers");
         this.deadlines = Objects.requireNonNull(deadlines, "deadlines");
@@ -82,6 +88,13 @@ public final class AsyncSubmitCoordinator implements AutoCloseable {
             return new EvaluationJobStore.Registration(store.find(input.submissionId()).orElseThrow(), true);
         }
     }
+
+    /** Measured grading time per job and what the queue holds now, for capacity estimates. */
+    public Capacity capacity() {
+        return new Capacity(queue.snapshot(), statistics.secondsPerGrade(), statistics.samples());
+    }
+
+    public record Capacity(ExecutionQueue.Snapshot queue, double secondsPerGrade, long samples) {}
 
     /** Initiates stop without claiming that interruption proves sandbox termination. */
     @Override
@@ -138,12 +151,23 @@ public final class AsyncSubmitCoordinator implements AutoCloseable {
                         }
                         store.start(request.submissionId());
                         running = true;
+                        // The run gets its own budget from dispatch: move the backstop timer with it.
+                        cancelDeadline();
+                        try {
+                            deadline = deadlines.schedule(this::timeout, remaining.toNanos(), TimeUnit.NANOSECONDS);
+                        } catch (RejectedExecutionException closing) {
+                            deadline = null;
+                        }
                     }
+                    long began = System.nanoTime();
+                    // Busy: at least half of the slots (two or more) were taken when this grade started.
+                    boolean busyEngine = queue.snapshot().running() >= Math.max(2, (queue.activeCapacity() + 1) / 2);
                     var result = suites.isEmpty() ? evaluator.evaluate(request, remaining)
                             : evaluator.evaluateFrozen(new FrozenSubmission(request, suites), remaining);
                     if (result == null) {
                         throw new IllegalStateException("Evaluation did not return a result");
                     }
+                    statistics.record(System.nanoTime() - began, busyEngine);
                     synchronized (this) {
                         if (!done) {
                             reservation.remainingTime();
@@ -236,6 +260,10 @@ public final class AsyncSubmitCoordinator implements AutoCloseable {
                 List.copyOf(suite.testFilePaths()), suite.execution(), List.copyOf(suite.cases()))).toList();
         return new SubmitRequest(request.submissionId(), request.taskVersionId(), request.language(),
                 List.copyOf(request.taskFiles()), List.copyOf(request.submissionFiles()), suites, request.limits());
+    }
+
+    private static int workerCount(ExecutionQueue queue) {
+        return Math.max(2, Objects.requireNonNull(queue, "queue").activeCapacity());
     }
 
     private static ThreadFactory threadFactory(String prefix) {

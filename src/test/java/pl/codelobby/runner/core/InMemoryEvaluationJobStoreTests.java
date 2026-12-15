@@ -87,7 +87,7 @@ class InMemoryEvaluationJobStoreTests {
 
     @Test
     void deduplicatesAndDetectsConflictsBeforeRejectingFullStorageWithoutEviction() {
-        for (int i = 0; i < 100; i++) {
+        for (int i = 0; i < InMemoryEvaluationJobStore.MAX_JOBS; i++) {
             store.register(request("job-" + i));
         }
         assertThat(store.register(request("job-0")).created()).isFalse();
@@ -163,7 +163,7 @@ class InMemoryEvaluationJobStoreTests {
 
     @Test
     void expiryFreesStorageButDoesNotRemoveOldNonterminalJobs() {
-        for (int i = 0; i < 100; i++) {
+        for (int i = 0; i < InMemoryEvaluationJobStore.MAX_JOBS; i++) {
             store.register(request("job-" + i));
         }
         store.start("job-0");

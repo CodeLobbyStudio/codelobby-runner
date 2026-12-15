@@ -103,19 +103,30 @@ engine. The overlay confines Isolate's cgroup subtree to that CPU. Reserve its
 physical core on the Linux host and keep the SMT sibling free of competing
 workloads. A pinned WSL guest CPU supports local verification. Production
 qualification needs representative independent sessions on the target hardware.
+Instead of a dedicated Runner, a Runner can set `JUDGE0_RANKING_URL` to that
+engine's origin. Ranking jobs then use it, while Run, Submit, freeze and
+reference checks keep `JUDGE0_URL`. Ranking jobs then use their own single-slot
+admission queue and never wait for, or block, Run and Submit.
 
 The authenticated freeze endpoint validates the reference solution on the
 frozen cases before returning the private snapshots. Frozen Run and Submit
 decode the same cases and retain external comparison. A ranked Submit performs
 correctness grading immediately. Its official timing comes from the lobby job.
 
-The ranking worker takes exclusive admission and compiles each distinct
+The ranking worker runs one job at a time and compiles each distinct
 effective project once. It uses the frozen hidden suite as the performance
 workload when present, otherwise the public suite. Identical projects share
 measurements. The worker rechecks outputs during each benchmark execution.
 CPU measurements cover the contestant sandbox including JVM startup and
 serialization. The reference is measured before and after each randomized
 round. An unstable reference or an unverified result makes the table unavailable.
+
+Without a dedicated engine, a job shares the ordinary execution queue. Compiling
+and rechecking use ordinary admission. Each measured round takes exclusive
+admission only while it runs: it waits until no other execution is in flight,
+runs alone and releases the engine. Work that arrives while a measurement waits
+queues behind it instead of failing, so Run and Submit wait at most about one
+measurement. The 50-minute job budget covers this waiting.
 
 The scorer uses 24 valid rounds, reference-normalized median intervals and a
 margin fixed from a separate calibration of 12 stable pairs of reference runs.

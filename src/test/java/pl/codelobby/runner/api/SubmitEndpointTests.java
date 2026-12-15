@@ -127,11 +127,7 @@ class SubmitEndpointTests {
             assertError(rejected, 429, "QUEUE_CAPACITY_EXCEEDED");
             assertThat(rejected.headers().firstValue("Retry-After")).contains("1");
             assertThat(jobs.find(id + "-overflow")).isEmpty();
-            var runRequest = base("/internal/v1/runs").header("Content-Type", "application/json")
-                    .POST(HttpRequest.BodyPublishers.ofString(Files.readString(
-                            Path.of("docs/api/examples/run-request.json")))).build();
-            assertError(CLIENT.send(runRequest, HttpResponse.BodyHandlers.ofString()),
-                    429, "QUEUE_CAPACITY_EXCEEDED");
+            // „Uruchom” has its own capacity and goes before queued grading (see ExecutionQueueTests).
             executor.gate.countDown();
             terminal(id);
             terminal(pendingId);

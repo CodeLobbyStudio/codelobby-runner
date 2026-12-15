@@ -41,8 +41,8 @@ class Judge0SubmissionTests {
     @Test
     void rejectsBudgetsOutsideContractBeforeAnyHttpRequest() {
         for (var invalid : new ExecutionLimits[] {
-                new ExecutionLimits(0, 5000, 128000000), new ExecutionLimits(2001, 5000, 128000000),
-                new ExecutionLimits(2000, 1999, 128000000), new ExecutionLimits(2000, 5001, 128000000),
+                new ExecutionLimits(0, 5000, 128000000), new ExecutionLimits(4001, 10000, 128000000),
+                new ExecutionLimits(2000, 1999, 128000000), new ExecutionLimits(2000, 10001, 128000000),
                 new ExecutionLimits(2000, 5000, 15999999), new ExecutionLimits(2000, 5000, 128000001)
         }) {
             assertThatIllegalArgumentException().isThrownBy(() -> new Judge0Submission("source", "", invalid));

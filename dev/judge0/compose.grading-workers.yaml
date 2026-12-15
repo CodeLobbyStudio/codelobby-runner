@@ -1,0 +1,14 @@
+# Several grading workers, each sandbox on its own physical core (see judge0.conf.example, COUNT).
+# Set CODELOBBY_GRADING_CPUS to one logical CPU per physical core, e.g. 0,2,4,6,8,10 when CPUs 2k
+# and 2k+1 share a core (check /sys/devices/system/cpu/cpu0/topology/thread_siblings_list), and
+# leave at least one core for the backend, the database and the system. Give the runner
+# RUNNER_EXECUTION_MAX_ACTIVE equal to COUNT. Mounting the initializer lifts the published image's
+# older limit of two workers until the image is rebuilt.
+services:
+  workers:
+    command: ["/bin/bash", "/usr/local/bin/start-grading-workers.sh"]
+    environment:
+      CODELOBBY_GRADING_CPUS: ${CODELOBBY_GRADING_CPUS:?Set one logical CPU per physical core for grading}
+    volumes:
+      - ./image/start-grading-workers.sh:/usr/local/bin/start-grading-workers.sh:ro
+      - ./image/bounded-workspace.rb:/api/config/initializers/codelobby_bounded_workspace.rb:ro

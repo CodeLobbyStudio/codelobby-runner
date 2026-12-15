@@ -21,9 +21,18 @@ public final class IsolatedJavaExecutor implements EvaluationExecutor {
     private final Supplier<Judge0ArtifactStore> artifacts;
     private final JavaSuiteArchive archives = new JavaSuiteArchive();
 
+    /** Whether grading measures an accepted submission seven more times (the ranking measures separately). */
+    private final boolean gradingBenchmark;
+
     public IsolatedJavaExecutor(Judge0Client client, Supplier<Judge0ArtifactStore> artifacts) {
+        this(client, artifacts, true);
+    }
+
+    public IsolatedJavaExecutor(Judge0Client client, Supplier<Judge0ArtifactStore> artifacts,
+            boolean gradingBenchmark) {
         this.client = client;
         this.artifacts = artifacts;
+        this.gradingBenchmark = gradingBenchmark;
     }
 
     public RunResult run(RunRequest request, Duration left) {
@@ -61,11 +70,28 @@ public final class IsolatedJavaExecutor implements EvaluationExecutor {
 
     public EvaluationResult submit(
             SubmitRequest request, Duration left, Map<String, String> snapshots) {
+        return submit(request, left, snapshots, 1);
+    }
+
+    /**
+     * Grades with the CPU and wall limits multiplied by {@code limitScale} (at least 1). A busy engine
+     * inflates CPU time, so grading there uses a wider limit; the caller decides what a result between
+     * the task's limit and the wider one means.
+     */
+    public EvaluationResult submit(
+            SubmitRequest request, Duration left, Map<String, String> snapshots, double limitScale) {
         new SubmitRequestValidator().validate(request);
         requireMethods(request.testSuites());
+        if (!(limitScale >= 1) || limitScale > 4) {
+            throw new IllegalArgumentException("Limit scale must be between 1 and 4");
+        }
+        var limits = request.limits();
+        var applied = limitScale == 1 ? limits : new ExecutionLimits((int) Math.round(limits.cpuTimeMs() * limitScale),
+                (int) Math.round(limits.wallTimeMs() * limitScale), limits.memoryLimitBytes());
         var overlay = new SourceFileOverlay(new RunRequestValidator()).applySubmit(request);
         var state = new State(left);
-        var result = evaluate(request.testSuites(), overlay, request.limits(), state, snapshots.isEmpty(),
+        boolean measure = gradingBenchmark && snapshots.isEmpty();
+        var result = evaluate(request.testSuites(), overlay, applied, state, measure,
                 snapshots.isEmpty() ? Map.of() : decodeSuites(request.testSuites(), snapshots));
         Benchmark measured =
                 result.status() != Verdict.ACCEPTED
@@ -73,7 +99,8 @@ public final class IsolatedJavaExecutor implements EvaluationExecutor {
                                 BenchmarkState.SKIPPED,
                                 BenchmarkReason.EVALUATION_NOT_ACCEPTED,
                                 null)
-                        : snapshots.isEmpty() ? measure(request.testSuites(), request.limits(), state)
+                        : measure ? measure(request.testSuites(), request.limits(), state)
+                                // Speed is the lobby ranking's job: measured there alone, not on a busy engine.
                                 : benchmark(BenchmarkState.SKIPPED, BenchmarkReason.PLANNED_LOBBY_RANKING, null);
         return new EvaluationResult(
                 result.status(),
@@ -96,6 +123,16 @@ public final class IsolatedJavaExecutor implements EvaluationExecutor {
     @Override
     public EvaluationResult evaluateFrozen(FrozenSubmission input, Duration left) {
         return submit(input.request(), left, input.suites());
+    }
+
+    @Override
+    public EvaluationResult evaluate(SubmitRequest request, Duration left, double limitScale) {
+        return submit(request, left, Map.of(), limitScale);
+    }
+
+    @Override
+    public EvaluationResult evaluateFrozen(FrozenSubmission input, Duration left, double limitScale) {
+        return submit(input.request(), left, input.suites(), limitScale);
     }
 
     /** Generates each suite once and checks the reference against exactly those values. */

@@ -110,6 +110,12 @@ until the runner validates it against the declared cases.
 
 Do not replace an existing database password independently of its PostgreSQL volume. Password rotation requires updating the database role and configuration consistently.
 
+Fresh configuration disables `ENABLE_COMPILER_OPTIONS`, `ENABLE_COMMAND_LINE_ARGUMENTS` and `ALLOW_ENABLE_NETWORK`. The runner never sends `compiler_options` or `command_line_arguments` and always requests `enable_network: false`. Existing private files are not rewritten.
+
+Judge0 API authentication is optional. Setting `AUTHN_TOKEN` in `judge0.conf` makes Judge0 require the `AUTHN_HEADER` header (`X-Auth-Token`). Start the runner with the same value in `JUDGE0_AUTHN_TOKEN`. It then sends the header on every engine request, including suite-report and artifact requests. The bundled Compose health check and `smoke-test.py` do not send the header, so adjust them before enabling authentication on this local stack.
+
+`JUDGE0_RANKING_URL` points speed-ranking jobs at a separate engine, for example one started with `compose.speed-ranking.yaml` on a reserved CPU. That engine needs its own `judge0.conf` with `COUNT=1`, the runner's artifact key, and the same `AUTHN_TOKEN` if one is set. Both stacks use the same fixed Isolate cgroup root, so run it on a separate host or VM. Freeze and reference checks stay on `JUDGE0_URL`. When `JUDGE0_RANKING_URL` is empty, ranking uses `JUDGE0_URL`.
+
 ## Execution profiles and budgets
 
 | Language | Judge0 ID | Toolchain |
@@ -123,7 +129,7 @@ The C++ profile selects C++17 after caller options. Execution adapters must cons
 
 For multi-file Java, trusted scripts invoke `/usr/local/bin/java-with-budget.sh compiler ...` for the runner-owned compilation driver and `/usr/local/bin/java-with-budget.sh java ...` for runtime. The `javac` mode remains available for direct compiler calls. Multi-file C++ commands explicitly select `-std=c++17`. No Maven or pip downloads take place in submitted programs.
 
-The Isolate wrapper passes the effective memory budget to the Java launcher. The launcher reserves 48 MiB for runtime JVM overhead and 64 MiB for the compiler, then derives the maximum heap from the remaining budget. The runtime young generation is capped at 4 MiB to leave room for large arrays. The minimum heap is 8 MiB. A very small total request limit can still prevent JVM startup, and the aggregate cgroup memory limit remains authoritative.
+The Isolate wrapper passes the effective memory budget to the Java launcher. The launcher reserves 48 MiB for runtime JVM overhead and 64 MiB for the compiler, then derives the maximum heap from the remaining budget. The runtime young generation is capped at 4 MiB to leave room for large arrays. Compiler JVMs (`javac` and `compiler` modes) also run C1-only with `-XX:TieredStopAtLevel=1`; the measured `java` mode keeps the default tiered JIT. All modes use the serial collector. The minimum heap is 8 MiB. A very small total request limit can still prevent JVM startup, and the aggregate cgroup memory limit remains authoritative.
 
 A compilation receives 10 CPU seconds, 20 wall seconds and 512000000 bytes. Execution retains its own request limits. Compiler cgroup accounting is reset before execution so compiler peaks and OOM events do not contaminate runtime measurements. The Java Run executor supplies the remaining aggregate compilation budget across distinct suite builds.
 

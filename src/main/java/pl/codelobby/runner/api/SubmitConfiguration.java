@@ -45,7 +45,8 @@ public class SubmitConfiguration {
         var executor =
                 new pl.codelobby.runner.languages.java.IsolatedJavaExecutor(
                         client,
-                        () -> new HttpJudge0ArtifactStore(http, engine, properties.artifactKey()));
+                        () -> new HttpJudge0ArtifactStore(http, engine, properties.artifactKey()),
+                        properties.gradingBenchmark());
         return executor;
     }
 

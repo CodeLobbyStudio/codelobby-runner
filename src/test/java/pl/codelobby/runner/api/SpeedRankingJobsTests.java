@@ -131,7 +131,7 @@ class SpeedRankingJobsTests {
                 .readValue(Path.of("docs/api/examples/submit-isolated-request.json").toFile(), SubmitRequest.class);
         return new SpeedRankingRequest(UUID.randomUUID().toString(),
                 new FrozenSubmission(submit, Map.of("hidden", "frozen")),
-                List.of(new SpeedRankingRequest.Entrant(1, submit.submissionFiles())));
+                List.of(new SpeedRankingRequest.Entrant(1, submit.submissionFiles())), Map.of());
     }
 
     private static void await(CountDownLatch latch) {

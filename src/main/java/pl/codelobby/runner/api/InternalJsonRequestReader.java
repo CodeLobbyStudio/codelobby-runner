@@ -29,7 +29,8 @@ final class InternalJsonRequestReader {
     static int limitFor(String path) {
         return switch (path) {
             case "/internal/v1/frozen-runs", "/internal/v1/frozen-evaluation-jobs" -> FROZEN_REQUEST_BYTES;
-            case "/internal/v1/speed-ranking/jobs" -> RANKING_REQUEST_BYTES;
+            case "/internal/v1/speed-ranking/jobs", "/internal/v1/speed-ranking/jobs/with-references" -> RANKING_REQUEST_BYTES;
+            case "/internal/v1/speed-ranking/check-references" -> FROZEN_REQUEST_BYTES;
             default -> MAX_REQUEST_BYTES;
         };
     }

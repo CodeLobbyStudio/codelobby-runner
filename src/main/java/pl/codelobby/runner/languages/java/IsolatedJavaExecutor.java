@@ -204,31 +204,76 @@ public final class IsolatedJavaExecutor implements EvaluationExecutor {
         var hidden = request.testSuites().stream().filter(suite -> suite.visibility() == TestVisibility.HIDDEN).toList();
         var workload = hidden.isEmpty() ? request.testSuites() : hidden;
         var time = new State(left);
-        var sorted = Comparator.comparing(SubmissionFile::path);
-        var groups = new LinkedHashMap<List<SubmissionFile>, List<Long>>();
-        for (var entrant : ranking.entrants()) {
-            var files = entrant.files().stream().sorted(sorted).toList();
-            groups.computeIfAbsent(files, ignored -> new ArrayList<>()).add(entrant.submissionId());
-        }
+        var groups = rankingGroups(ranking);
+        var referenceNames = new java.util.HashMap<Long, String>();
+        SpeedRankingRequest.References.sampleIds(ranking.references())
+                .forEach((name, sampleId) -> referenceNames.put(sampleId, name));
         var programs = new LinkedHashMap<List<Long>, List<Prepared>>();
         var reference = lane.executeInternal(time.left(), ignored -> prepareRanking(request, time, frozen, workload));
         if (reference.isEmpty()) return SpeedRankingResult.unavailable(0, 0, "REFERENCE_FAILED");
         long archiveBytes = archiveBytes(reference);
-        var refFiles = request.submissionFiles().stream().sorted(sorted).toList();
+        var referenceHash = JavaSourceNormalizer.programHash(request.submissionFiles());
         for (var group : groups.entrySet()) {
-            var edits = group.getKey();
-            var solution = new SubmitRequest(request.submissionId(), request.taskVersionId(),
-                    request.language(), request.taskFiles(), edits, request.testSuites(), request.limits());
-            var prepared = edits.equals(refFiles) ? reference : lane.executeInternal(time.left(),
-                    ignored -> prepareRanking(solution, time, frozen, workload));
+            var edits = group.getValue().files();
+            var solution = withFiles(request, edits);
+            var prepared = group.getKey().equals(referenceHash)
+                    ? reference : lane.executeInternal(time.left(),
+                            ignored -> prepareRanking(solution, time, frozen, workload));
             if (prepared.isEmpty()) return SpeedRankingResult.unavailable(0, 0, "SOLUTION_RECHECK_FAILED");
             if (prepared != reference) archiveBytes += archiveBytes(prepared);
             if (archiveBytes > 160L * 1024 * 1024) {
                 return SpeedRankingResult.unavailable(0, 0, "ARCHIVE_BUDGET_EXCEEDED");
             }
-            programs.put(List.copyOf(group.getValue()), prepared);
+            programs.put(List.copyOf(group.getValue().ids()), prepared);
         }
-        return rankPrepared(ranking.id(), time, request.limits(), reference, programs, lane);
+        return rankPrepared(ranking.id(), time, request.limits(), reference, programs, referenceNames, lane);
+    }
+
+    /**
+     * Programs that differ only in comments or formatting (same normalized-source hash, same paths)
+     * are compiled and measured once, as one group; the first member's files are used. Additional
+     * references join under their negative sample ids.
+     */
+    static LinkedHashMap<String, RankingGroup> rankingGroups(SpeedRankingRequest ranking) {
+        var sorted = Comparator.comparing(SubmissionFile::path);
+        var groups = new LinkedHashMap<String, RankingGroup>();
+        for (var entrant : ranking.entrants()) {
+            var files = entrant.files().stream().sorted(sorted).toList();
+            groups.computeIfAbsent(JavaSourceNormalizer.programHash(files), ignored -> new RankingGroup(files))
+                    .ids().add(entrant.submissionId());
+        }
+        var sampleIds = SpeedRankingRequest.References.sampleIds(ranking.references());
+        ranking.references().forEach((name, files) -> {
+            var sortedFiles = files.stream().sorted(sorted).toList();
+            groups.computeIfAbsent(JavaSourceNormalizer.programHash(sortedFiles),
+                    ignored -> new RankingGroup(sortedFiles)).ids().add(sampleIds.get(name));
+        });
+        return groups;
+    }
+
+    public void verifyReferences(SpeedRankingRequest.ReferenceCheck check, Duration left) {
+        var request = check.reference().request();
+        new SubmitRequestValidator().validate(request);
+        requireMethods(request.testSuites());
+        var frozen = decodeSuites(request.testSuites(), check.reference().suites());
+        var state = new State(left);
+        if (check.references().isEmpty()) {
+            throw invalidSnapshot("An additional reference is required");
+        }
+        check.references().forEach((level, files) -> {
+            var solution = withFiles(request, files);
+            new SubmitRequestValidator().validate(solution);
+            var overlay = new SourceFileOverlay(new RunRequestValidator()).applySubmit(solution);
+            if (evaluate(request.testSuites(), overlay, request.limits(), new State(state.left()), false, frozen).status()
+                    != Verdict.ACCEPTED) {
+                throw invalidSnapshot("An additional reference did not pass the frozen tests");
+            }
+        });
+    }
+
+    private static SubmitRequest withFiles(SubmitRequest request, List<SubmissionFile> files) {
+        return new SubmitRequest(request.submissionId(), request.taskVersionId(), request.language(),
+                request.taskFiles(), files, request.testSuites(), request.limits());
     }
 
     private List<Prepared> prepareRanking(SubmitRequest request, State time,
@@ -247,9 +292,12 @@ public final class IsolatedJavaExecutor implements EvaluationExecutor {
     }
 
     private SpeedRankingResult rankPrepared(String id, State time, ExecutionLimits limits,
-            List<Prepared> reference, Map<List<Long>, List<Prepared>> programs, ExecutionQueue lane) {
-        var random = new Random(UUID.fromString(id).getMostSignificantBits());
-        return SpeedRanking.benchmark(reference, programs, random,
+            List<Prepared> reference, Map<List<Long>, List<Prepared>> programs, Map<Long, String> referenceNames,
+            ExecutionQueue lane) {
+        // Reproducible per job; 53 bits so the reported seed survives JSON numbers in JavaScript.
+        long seed = UUID.fromString(id).getMostSignificantBits() >>> 11;
+        // One exclusive admission per measured round: quiet while it runs, released right after it.
+        return SpeedRanking.benchmark(reference, programs, referenceNames, seed,
                 program -> lane.executeExclusive(time.left(), ignored -> {
                     var round = measureRound(program, limits, time);
                     return round.reason() == null ? round.cpu() : Double.NaN;
@@ -257,6 +305,12 @@ public final class IsolatedJavaExecutor implements EvaluationExecutor {
     }
 
     private record Evaluation(Verdict status, List<TestResult> tests) {}
+
+    record RankingGroup(List<SubmissionFile> files, List<Long> ids) {
+        RankingGroup(List<SubmissionFile> files) {
+            this(files, new ArrayList<>());
+        }
+    }
 
     private record Prepared(
             TestSuite suite, JavaMethod method, List<IsolatedCases.Case> cases, byte[] archive) {}

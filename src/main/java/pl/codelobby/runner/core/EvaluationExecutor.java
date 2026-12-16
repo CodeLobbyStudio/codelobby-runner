@@ -15,4 +15,16 @@ public interface EvaluationExecutor {
     default EvaluationResult evaluateFrozen(FrozenSubmission input, Duration remainingBudget) {
         throw new ExecutionUnavailableException();
     }
+
+    /**
+     * Grades with every time limit multiplied by {@code limitScale}: a busy engine inflates CPU time.
+     * Executors that cannot widen limits grade with the task's own.
+     */
+    default EvaluationResult evaluate(SubmitRequest request, Duration remainingBudget, double limitScale) {
+        return evaluate(request, remainingBudget);
+    }
+
+    default EvaluationResult evaluateFrozen(FrozenSubmission input, Duration remainingBudget, double limitScale) {
+        return evaluateFrozen(input, remainingBudget);
+    }
 }

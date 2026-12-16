@@ -20,7 +20,10 @@ import tools.jackson.databind.JsonNode;
 /** Bounded, process-local snapshots and fingerprints. Does not store source payloads or schedule work. */
 public final class InMemoryEvaluationJobStore implements EvaluationJobStore {
 
-    private static final int MAX_JOBS = 100;
+    // Finished jobs stay for the retention period so the backend can read them after a restart.
+    // The bound must cover every job a busy hour can finish within that period: 100 capped the
+    // whole runner at about three gradings a minute (found in the end-to-end load test).
+    public static final int MAX_JOBS = 2000;
     private static final long RETENTION_SECONDS = 1800;
     private static final String CONTRACT_VERSION = "1.0.0-draft.2";
     private static final Pattern IDENTIFIER = Pattern.compile("[A-Za-z0-9][A-Za-z0-9._:-]{0,127}");

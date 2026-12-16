@@ -1,12 +1,25 @@
 # Local development template. Generate two independent passwords before startup.
 JUDGE0_TELEMETRY_ENABLE=false
 ENABLE_WAIT_RESULT=true
-ENABLE_COMPILER_OPTIONS=true
+# The runner never sends compiler_options or command_line_arguments; trusted scripts fix all flags.
+ENABLE_COMPILER_OPTIONS=false
 ENABLE_COMMAND_LINE_ARGUMENTS=false
 ENABLE_CALLBACKS=false
 ENABLE_ADDITIONAL_FILES=true
+# Worker processes (1-8). Keep equal to the runner's RUNNER_EXECUTION_MAX_ACTIVE (default 2).
+# More than two need compose.grading-workers.yaml, which also pins every sandbox to its own
+# physical core (CODELOBBY_GRADING_CPUS): shared cores inflate CPU time by about a third.
+# Use at most one worker per physical core and leave a core for the backend and the database.
+# A dedicated speed-ranking engine pinned to one CPU (compose.speed-ranking.yaml) should use its
+# own configuration with COUNT=1.
 COUNT=2
 MAX_QUEUE_SIZE=10
+# Optional Judge0 API authentication. A non-empty AUTHN_TOKEN makes Judge0 reject requests
+# without the AUTHN_HEADER header. Give the runner the same value as JUDGE0_AUTHN_TOKEN; it then
+# sends X-Auth-Token on every engine request. Use visible ASCII, e.g. openssl rand -hex 32.
+# The Compose health check and smoke-test.py call Judge0 without this header.
+AUTHN_HEADER=X-Auth-Token
+AUTHN_TOKEN=
 REDIS_HOST=redis
 REDIS_PORT=6379
 REDIS_PASSWORD=
@@ -16,11 +29,13 @@ POSTGRES_DB=judge0
 POSTGRES_USER=judge0
 POSTGRES_PASSWORD=
 CPU_TIME_LIMIT=2
-MAX_CPU_TIME_LIMIT=2
+# Twice the task maximum: a busy engine grades with doubled limits (see the runner's BUSY_LIMIT_SCALE),
+# tasks themselves stay within 2 s CPU and 5 s wall time.
+MAX_CPU_TIME_LIMIT=4
 CPU_EXTRA_TIME=0.5
 MAX_CPU_EXTRA_TIME=0.5
 WALL_TIME_LIMIT=5
-MAX_WALL_TIME_LIMIT=5
+MAX_WALL_TIME_LIMIT=10
 MEMORY_LIMIT=128000
 MAX_MEMORY_LIMIT=128000
 STACK_LIMIT=64000

@@ -27,13 +27,17 @@ final class SpeedRankingController {
     private final InternalJsonRequestReader reader = new InternalJsonRequestReader();
     private final SpeedRankingJobs jobs;
     private final ExecutionQueue queue;
+    /** Pre-ranking correctness checks (freeze, check-references) on the ordinary Submit engine. */
     private final IsolatedJavaExecutor executor;
+    /** Measured ranking jobs, on the optional dedicated ranking engine and its admission queue. */
+    private final SpeedRankingEngine ranking;
 
     SpeedRankingController(ExecutionQueue queue, @Qualifier("submitExecutor") EvaluationExecutor executor,
-            SpeedRankingJobs jobs) {
+            SpeedRankingEngine ranking, SpeedRankingJobs jobs) {
         if (!(executor instanceof IsolatedJavaExecutor isolated)) throw new ExecutionUnavailableException();
         this.queue = queue;
         this.executor = isolated;
+        this.ranking = ranking;
         this.jobs = jobs;
     }
 
@@ -48,10 +52,32 @@ final class SpeedRankingController {
     @PostMapping(path = "/internal/v1/speed-ranking/jobs", consumes = MediaType.APPLICATION_JSON_VALUE)
     ResponseEntity<SpeedRankingJobs.Job> start(HttpServletRequest request)
             throws IOException, HttpMediaTypeNotSupportedException {
+        var input = reader.read(request, SpeedRankingRequest.SingleReference.class, InternalJsonRequestReader.RANKING_REQUEST_BYTES);
+        return start(new SpeedRankingRequest(input.id(), input.reference(), input.entrants(), Map.of()));
+    }
+
+    @PostMapping(path = "/internal/v1/speed-ranking/jobs/with-references", consumes = MediaType.APPLICATION_JSON_VALUE)
+    ResponseEntity<SpeedRankingJobs.Job> startWithReferences(HttpServletRequest request)
+            throws IOException, HttpMediaTypeNotSupportedException {
         var input = reader.read(request, SpeedRankingRequest.class, InternalJsonRequestReader.RANKING_REQUEST_BYTES);
-        var job = jobs.start(input, executor);
+        return start(input);
+    }
+
+    private ResponseEntity<SpeedRankingJobs.Job> start(SpeedRankingRequest input) {
+        var job = jobs.start(input, ranking);
         return ResponseEntity.status(job.result() == null ? 202 : 200)
                 .header("Cache-Control", "no-store").body(job);
+    }
+
+    @PostMapping(path = "/internal/v1/speed-ranking/check-references", consumes = MediaType.APPLICATION_JSON_VALUE)
+    ResponseEntity<Void> checkReferences(HttpServletRequest request)
+            throws IOException, HttpMediaTypeNotSupportedException {
+        var input = reader.read(request, SpeedRankingRequest.ReferenceCheck.class, InternalJsonRequestReader.FROZEN_REQUEST_BYTES);
+        queue.execute(Duration.ofSeconds(75), left -> {
+            executor.verifyReferences(input, left);
+            return true;
+        });
+        return ResponseEntity.noContent().build();
     }
 
     @GetMapping("/internal/v1/speed-ranking/jobs/{id}")

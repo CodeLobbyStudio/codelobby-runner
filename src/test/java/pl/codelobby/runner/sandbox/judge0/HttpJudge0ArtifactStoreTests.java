@@ -28,6 +28,7 @@ class HttpJudge0ArtifactStoreTests {
     private String body;
     private int status = 200;
     private String method;
+    private volatile java.util.List<String> authn;
 
     @BeforeEach
     void start() throws Exception {
@@ -37,6 +38,7 @@ class HttpJudge0ArtifactStoreTests {
         server.createContext("/", exchange -> {
             calls.incrementAndGet();
             method = exchange.getRequestMethod();
+            authn = exchange.getRequestHeaders().get("X-Auth-Token");
             assertThat(exchange.getRequestHeaders().getFirst("X-CodeLobby-Artifact-Key")).isEqualTo(KEY);
             assertThat(exchange.getRequestURI().getPath()).isIn("/codelobby/v1/java-artifacts/" + token.value(),
                     "/codelobby/v1/java-artifacts/" + token.value() + "/cleanup");
@@ -116,6 +118,27 @@ class HttpJudge0ArtifactStoreTests {
         body = value;
         assertThatThrownBy(() -> store.awaitCleanup(token, Duration.ofSeconds(1)))
                 .isInstanceOf(Judge0ArtifactException.class);
+    }
+
+    @Test
+    void sendsTheJudge0CredentialAlongsideTheArtifactKeyOnlyWhenConfigured() {
+        store.fetch(token, Duration.ofSeconds(1));
+        assertThat(authn).isNull();
+        var properties = new Judge0Properties(URI.create("http://127.0.0.1:" + server.getAddress().getPort()), 1001,
+                Duration.ofSeconds(1), Duration.ofSeconds(2), Duration.ofMillis(10), Duration.ofSeconds(5),
+                "judge0-authn-token", null);
+        var authenticated = new HttpJudge0ArtifactStore(http, properties, KEY);
+
+        authenticated.fetch(token, Duration.ofSeconds(1));
+        assertThat(authn).containsExactly("judge0-authn-token");
+        body = "{\"state\":\"DELETED\"}";
+        authn = null;
+        authenticated.delete(token, Duration.ofSeconds(1));
+        assertThat(authn).containsExactly("judge0-authn-token");
+        body = "{\"state\":\"CLEANED_UP\"}";
+        authn = null;
+        authenticated.awaitCleanup(token, Duration.ofSeconds(1));
+        assertThat(authn).containsExactly("judge0-authn-token");
     }
 
     @Test

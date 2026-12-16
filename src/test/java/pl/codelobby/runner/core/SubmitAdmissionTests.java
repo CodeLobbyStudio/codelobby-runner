@@ -61,7 +61,8 @@ class SubmitAdmissionTests {
             assertThat(replay.job()).isEqualTo(first.job());
             assertThatThrownBy(() -> admission.admit(changed("job")))
                     .isInstanceOf(SubmissionIdConflictException.class);
-            assertThatThrownBy(() -> queue.execute(TIMEOUT, remaining -> "run"))
+            // Grading capacity is full; „Uruchom” has its own and is not rejected by queued grading.
+            assertThatThrownBy(() -> admission.admit(request("other")))
                     .isInstanceOf(RunQueueFullException.class);
         } finally {
             first.reservation().close();
@@ -70,7 +71,7 @@ class SubmitAdmissionTests {
 
     @Test
     void fullJobStorageDoesNotConsumeAnyExecutionCapacity() {
-        for (int i = 0; i < 100; i++) {
+        for (int i = 0; i < InMemoryEvaluationJobStore.MAX_JOBS; i++) {
             store.register(request("stored-" + i));
         }
         var queue = new ExecutionQueue(1, 0);
@@ -185,12 +186,17 @@ class SubmitAdmissionTests {
     }
 
     @Test
-    void deadlineIncludesTimeBetweenAdmissionAndDispatchAndDoesNotQuarantineUnusedWork() {
+    void queuedGradingMayWaitPastItsRunBudgetButExpiresAtTheQueueLimitWithoutQuarantining() {
         var time = new AtomicLong();
         var queue = new ExecutionQueue(1, 0, time::get);
-        var accepted = new SubmitAdmission(store, queue).admit(request("job"));
+        var admission = new SubmitAdmission(store, queue);
+        var waited = admission.admit(request("waited"));
+        time.set(Duration.ofSeconds(181).toNanos());
+        Duration budget = waited.reservation().execute(remaining -> remaining);
+        assertThat(budget).isEqualTo(Duration.ofSeconds(180));
+        var accepted = admission.admit(request("job"));
         var invoked = new AtomicBoolean();
-        time.set(Duration.ofSeconds(180).toNanos());
+        time.addAndGet(SubmitAdmission.QUEUE_WAIT.toNanos());
         assertThatThrownBy(() -> accepted.reservation().execute(remaining -> {
             invoked.set(true);
             return "expired";

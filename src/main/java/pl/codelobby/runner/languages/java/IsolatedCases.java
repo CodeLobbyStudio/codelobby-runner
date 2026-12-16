@@ -38,9 +38,21 @@ final class IsolatedCases {
     private static long weight(Object value) {
         if (value == null) return 1;
         if (value instanceof String s) return 4L + s.length() * 3L;
-        if (value instanceof String[] a) {
-            long total = 4;
-            for (String s : a) total += weight(s);
+        if (value instanceof Object[] array) {
+            long total = 16L + array.length * 8L;
+            for (Object member : array) total += weight(member);
+            return total;
+        }
+        if (value instanceof Collection<?> collection) {
+            long total = 16L + collection.size() * 32L;
+            for (Object member : collection) total += weight(member);
+            return total;
+        }
+        if (value instanceof Map<?, ?> map) {
+            long total = 16L + map.size() * 48L;
+            for (var entry : map.entrySet()) {
+                total += weight(entry.getKey()) + weight(entry.getValue());
+            }
             return total;
         }
         if (value.getClass().isArray()) return 4L + java.lang.reflect.Array.getLength(value) * 8L;
@@ -49,10 +61,16 @@ final class IsolatedCases {
 
     static List<Case> host(byte[] bytes, TestSuite suite, JavaMethod method) throws IOException {
         var result = new ArrayList<Case>();
+        var ids = new HashSet<String>();
+        boolean discover = suite.cases().isEmpty();
         try (var in = reader(bytes)) {
             if (!in.readUTF().equals("CL-TESTS-1")) throw new IOException("Host protocol");
-            for (var test : suite.cases()) {
-                if (!test.testId().equals(in.readUTF())) throw new IOException("Case identity");
+            for (String id = in.readUTF(); !id.isEmpty(); id = in.readUTF()) {
+                int index = result.size();
+                if (index >= 200 || !id.matches("[A-Za-z0-9][A-Za-z0-9._:-]{0,127}") || !ids.add(id)
+                        || (!discover && (index >= suite.cases().size() || !suite.cases().get(index).testId().equals(id)))) {
+                    throw new IOException("Case identity");
+                }
                 int count = in.readInt();
                 if (count != method.parameterTypes().size())
                     throw new IOException("Argument count");
@@ -66,10 +84,10 @@ final class IsolatedCases {
                 Object expected = Wire.read(in);
                 if (!Wire.matches(method.returnType(), expected))
                     throw new IOException("Return type");
-                result.add(new Case(test.testId(), Collections.unmodifiableList(args), expected));
+                result.add(new Case(id, Collections.unmodifiableList(args), expected));
             }
-            if (!in.readUTF().isEmpty() || in.read() != -1)
-                throw new IOException("Extra host cases");
+            if (result.isEmpty() || (!discover && result.size() != suite.cases().size()) || in.read() != -1)
+                throw new IOException("Invalid host case count");
         }
         return List.copyOf(result);
     }
@@ -106,7 +124,7 @@ final class IsolatedCases {
                 var verdict =
                         !success
                                 ? TestVerdict.RUNTIME_ERROR
-                                : Objects.deepEquals(test.expected(), actual)
+                                : Wire.equalValues(test.expected(), actual)
                                         ? TestVerdict.ACCEPTED
                                         : TestVerdict.WRONG_ANSWER;
                 boolean expose = suite.visibility() == TestVisibility.PUBLIC;
@@ -128,8 +146,12 @@ final class IsolatedCases {
     }
 
     private static tools.jackson.databind.JsonNode diagnostic(Object value) {
-        byte[] bytes = JSON.writeValueAsBytes(value);
-        return bytes.length > 4096 ? null : JSON.readTree(bytes);
+        try {
+            byte[] bytes = JSON.writeValueAsBytes(value);
+            return bytes.length > 4096 ? null : JSON.readTree(bytes);
+        } catch (tools.jackson.core.JacksonException unavailable) {
+            return null;
+        }
     }
 
     private static DataInputStream reader(byte[] bytes) throws IOException {

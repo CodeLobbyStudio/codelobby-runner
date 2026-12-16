@@ -19,6 +19,9 @@ flags=(-Xms8m "-Xmx${heap_mib}m" -Xss256k -XX:+UseSerialGC -XX:ActiveProcessorCo
        -XX:ReservedCodeCacheSize=16m -XX:-UsePerfData)
 # Keep most heap available for long-lived arrays rather than reserving a large young generation.
 if [[ "$mode" == java ]]; then flags+=(-XX:MaxNewSize=4m); fi
+# Short-lived compiler JVMs (javac, and the runner-owned compilation driver) start faster and spend
+# less of the compile CPU budget with C1 only. Never applied to the measured java run.
+if [[ "$mode" != java ]]; then flags+=(-XX:TieredStopAtLevel=1); fi
 # Do not inherit user-controlled JVM option injection variables.
 unset JAVA_TOOL_OPTIONS JDK_JAVA_OPTIONS _JAVA_OPTIONS
 if [[ "$mode" == javac ]]; then

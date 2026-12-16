@@ -1,5 +1,6 @@
 package pl.codelobby.runner.core;
 
+import java.util.HashSet;
 import java.util.Objects;
 
 import pl.codelobby.runner.model.RunRequest;
@@ -29,13 +30,28 @@ public final class RunSubmissionUseCase {
             throw new IllegalStateException("Executor did not return a result");
         }
         int index = 0;
+        var ids = new HashSet<String>();
         for (var suite : request.testSuites()) {
+            if (suite.cases().isEmpty()) {
+                int first = index;
+                while (index < result.testResults().size()) {
+                    var actual = result.testResults().get(index);
+                    if (!suite.suiteId().equals(actual.suiteId())) break;
+                    if (suite.visibility() != actual.visibility() || actual.testId() == null
+                            || !actual.testId().matches("[A-Za-z0-9][A-Za-z0-9._:-]{0,127}")
+                            || !ids.add(actual.testId()) || ids.size() > 200) throw invalidResult();
+                    index++;
+                }
+                if (index == first) throw invalidResult();
+                continue;
+            }
             for (var testCase : suite.cases()) {
                 if (index >= result.testResults().size()) {
                     throw invalidResult();
                 }
                 var actual = result.testResults().get(index++);
-                if (!suite.suiteId().equals(actual.suiteId()) || !testCase.testId().equals(actual.testId())) {
+                if (!suite.suiteId().equals(actual.suiteId()) || !testCase.testId().equals(actual.testId())
+                        || !ids.add(actual.testId()) || ids.size() > 200) {
                     throw invalidResult();
                 }
             }

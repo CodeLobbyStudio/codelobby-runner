@@ -105,7 +105,7 @@ class SubmitJobRetentionTests {
     @Test
     void expiryFreesCapacityAndRemovesFingerprintsWhilePreservingActiveSnapshots() throws Exception {
         seedActiveJobs();
-        for (int index = 0; index < 98; index++) {
+        for (int index = 0; index < InMemoryEvaluationJobStore.MAX_JOBS - 2; index++) {
             var request = withId("expired-" + index);
             jobs.register(request);
             jobs.fail(request.submissionId(), new JobError("EXECUTION_UNAVAILABLE", "Execution unavailable.", true));

@@ -28,13 +28,20 @@ class JavaBudgetTests(unittest.TestCase):
             obj=json.loads(r.stdout)
             self.assertIn('-Xmx'+heap+'m',obj['args'])
             self.assertIn('-XX:MaxNewSize=4m',obj['args'])
+            self.assertIn('-XX:+UseSerialGC',obj['args'])
+            self.assertFalse(any('TieredStopAtLevel' in a for a in obj['args']))
             self.assertTrue(all(v is None for v in obj['injection'].values()))
             self.assertEqual(obj['args'][-1],'Main')
 
     def test_compiler_has_its_own_larger_budget(self):
         r=self.invoke('javac','500000')
         self.assertEqual(r.returncode,0,r.stderr)
-        self.assertIn('-J-Xmx424m',json.loads(r.stdout)['args'])
+        args=json.loads(r.stdout)['args']
+        self.assertIn('-J-Xmx424m',args)
+        self.assertIn('-J-XX:TieredStopAtLevel=1',args)
+        self.assertIn('-J-XX:+UseSerialGC',args)
+        self.assertTrue(all(a.startswith('-J') for a in args[:-1]),args)
+        self.assertEqual(args[-1],'Main')
 
     def test_compiler_driver_uses_compiler_memory_without_javac_prefix(self):
         r=self.invoke('compiler','500000')
@@ -42,6 +49,8 @@ class JavaBudgetTests(unittest.TestCase):
         args=json.loads(r.stdout)['args']
         self.assertIn('-Xmx424m',args)
         self.assertIn('-XX:MaxMetaspaceSize=64m',args)
+        self.assertIn('-XX:TieredStopAtLevel=1',args)
+        self.assertIn('-XX:+UseSerialGC',args)
         self.assertNotIn('-XX:MaxNewSize=4m',args)
 
     def test_small_budget_does_not_use_a_large_minimum_heap(self):

@@ -39,6 +39,8 @@ public final class HttpJudge0Client implements Judge0Client {
             + "time,wall_time,memory,exit_code,exit_signal";
     private static final String METADATA_FIELDS = "token,status,time,wall_time,memory,exit_code,exit_signal";
     private static final int LARGE_HOST_REPORT_KIB = 4096;
+    /** Judge0's default {@code AUTHN_HEADER}. */
+    static final String AUTHN_HEADER = "X-Auth-Token";
     private final HttpClient http;
     private final boolean largeHostReports;
     private final Judge0Properties properties;
@@ -264,7 +266,7 @@ public final class HttpJudge0Client implements Judge0Client {
 
     JsonNode exchange(HttpRequest request, int expectedStatus, int maxBytes,
             Judge0SubmissionToken token, Duration timeout) {
-        var pending = http.sendAsync(request, info -> new LimitedBodySubscriber(maxBytes));
+        var pending = http.sendAsync(authenticated(request), info -> new LimitedBodySubscriber(maxBytes));
         HttpResponse<byte[]> response;
         try {
             // Also bound stalled response bodies, not just connection/response-header waiting.
@@ -304,6 +306,18 @@ public final class HttpJudge0Client implements Judge0Client {
         } catch (IOException | IllegalArgumentException | tools.jackson.core.JacksonException exception) {
             throw new Judge0ClientException(Reason.INVALID_RESPONSE, token);
         }
+    }
+
+    /**
+     * Every Judge0 request, including the artifact store's, passes through {@link #exchange}, so the
+     * optional credential is added here once. The value is never logged.
+     */
+    private HttpRequest authenticated(HttpRequest request) {
+        var copy = HttpRequest.newBuilder(request, (name, value) -> !name.equalsIgnoreCase(AUTHN_HEADER));
+        if (properties.authenticated()) {
+            copy.header(AUTHN_HEADER, properties.authnToken());
+        }
+        return copy.build();
     }
 
     private static Duration boundedTimeout(Duration requested, Duration configured) {

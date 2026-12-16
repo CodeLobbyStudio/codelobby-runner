@@ -106,7 +106,8 @@ final class EvaluationRequestValidator {
                     || suite.visibility() == null
                     || (!request.includeHidden() && suite.visibility() != TestVisibility.PUBLIC)
                     || suite.testFilePaths() == null || suite.testFilePaths().isEmpty()
-                    || suite.cases() == null || suite.cases().isEmpty() || suite.execution() == null) {
+                    || suite.cases() == null || suite.execution() == null
+                    || (suite.cases().isEmpty() && !(suite.execution() instanceof pl.codelobby.runner.model.JavaMethodExecution))) {
                 throw invalidTests();
             }
             if (hiddenSeen && suite.visibility() == TestVisibility.PUBLIC) {

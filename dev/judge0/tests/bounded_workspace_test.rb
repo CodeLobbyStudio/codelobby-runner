@@ -233,8 +233,18 @@ class BoundedWorkspaceTest < Minitest::Test
     assert_equal 0, next_lease.id
   end
 
-  def test_rejects_more_than_two_worker_processes_in_this_stage
-    ENV["COUNT"] = "3"
+  def test_six_worker_processes_use_distinct_reserved_ids
+    ENV["COUNT"] = "6"
+    @pool = CodeLobbySandboxSlots::Pool.new(@root, size: 6)
+    jobs = Array.new(6) { job }
+    jobs.each { |value| value.send(:initialize_workdir) }
+    assert_equal (0..5).to_a, jobs.map(&:box_id)
+    jobs.each { |value| value.send(:cleanup) }
+    assert_equal 0, next_lease.id
+  end
+
+  def test_rejects_more_worker_processes_than_the_runner_can_use
+    ENV["COUNT"] = "9"
     assert_raises(RuntimeError) { job.send(:initialize_workdir) }
     assert_equal 0, next_lease.id
   end

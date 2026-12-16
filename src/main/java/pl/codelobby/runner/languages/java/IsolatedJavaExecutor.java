@@ -16,13 +16,23 @@ import java.util.function.Supplier;
  */
 public final class IsolatedJavaExecutor implements EvaluationExecutor {
     private static final String MAIN = "codelobby.internal.MethodMain";
+    private static final String COMPILER_TIMEOUT = "Compilation time limit exceeded.";
     private final Judge0Client client;
     private final Supplier<Judge0ArtifactStore> artifacts;
     private final JavaSuiteArchive archives = new JavaSuiteArchive();
 
+    /** Whether grading measures an accepted submission seven more times (the ranking measures separately). */
+    private final boolean gradingBenchmark;
+
     public IsolatedJavaExecutor(Judge0Client client, Supplier<Judge0ArtifactStore> artifacts) {
+        this(client, artifacts, true);
+    }
+
+    public IsolatedJavaExecutor(Judge0Client client, Supplier<Judge0ArtifactStore> artifacts,
+            boolean gradingBenchmark) {
         this.client = client;
         this.artifacts = artifacts;
+        this.gradingBenchmark = gradingBenchmark;
     }
 
     public RunResult run(RunRequest request, Duration left) {
@@ -60,11 +70,28 @@ public final class IsolatedJavaExecutor implements EvaluationExecutor {
 
     public EvaluationResult submit(
             SubmitRequest request, Duration left, Map<String, String> snapshots) {
+        return submit(request, left, snapshots, 1);
+    }
+
+    /**
+     * Grades with the CPU and wall limits multiplied by {@code limitScale} (at least 1). A busy engine
+     * inflates CPU time, so grading there uses a wider limit; the caller decides what a result between
+     * the task's limit and the wider one means.
+     */
+    public EvaluationResult submit(
+            SubmitRequest request, Duration left, Map<String, String> snapshots, double limitScale) {
         new SubmitRequestValidator().validate(request);
         requireMethods(request.testSuites());
+        if (!(limitScale >= 1) || limitScale > 4) {
+            throw new IllegalArgumentException("Limit scale must be between 1 and 4");
+        }
+        var limits = request.limits();
+        var applied = limitScale == 1 ? limits : new ExecutionLimits((int) Math.round(limits.cpuTimeMs() * limitScale),
+                (int) Math.round(limits.wallTimeMs() * limitScale), limits.memoryLimitBytes());
         var overlay = new SourceFileOverlay(new RunRequestValidator()).applySubmit(request);
         var state = new State(left);
-        var result = evaluate(request.testSuites(), overlay, request.limits(), state, snapshots.isEmpty(),
+        boolean measure = gradingBenchmark && snapshots.isEmpty();
+        var result = evaluate(request.testSuites(), overlay, applied, state, measure,
                 snapshots.isEmpty() ? Map.of() : decodeSuites(request.testSuites(), snapshots));
         Benchmark measured =
                 result.status() != Verdict.ACCEPTED
@@ -72,7 +99,8 @@ public final class IsolatedJavaExecutor implements EvaluationExecutor {
                                 BenchmarkState.SKIPPED,
                                 BenchmarkReason.EVALUATION_NOT_ACCEPTED,
                                 null)
-                        : snapshots.isEmpty() ? measure(request.testSuites(), request.limits(), state)
+                        : measure ? measure(request.testSuites(), request.limits(), state)
+                                // Speed is the lobby ranking's job: measured there alone, not on a busy engine.
                                 : benchmark(BenchmarkState.SKIPPED, BenchmarkReason.PLANNED_LOBBY_RANKING, null);
         return new EvaluationResult(
                 result.status(),
@@ -95,6 +123,16 @@ public final class IsolatedJavaExecutor implements EvaluationExecutor {
     @Override
     public EvaluationResult evaluateFrozen(FrozenSubmission input, Duration left) {
         return submit(input.request(), left, input.suites());
+    }
+
+    @Override
+    public EvaluationResult evaluate(SubmitRequest request, Duration left, double limitScale) {
+        return submit(request, left, Map.of(), limitScale);
+    }
+
+    @Override
+    public EvaluationResult evaluateFrozen(FrozenSubmission input, Duration left, double limitScale) {
+        return submit(input.request(), left, input.suites(), limitScale);
     }
 
     /** Generates each suite once and checks the reference against exactly those values. */
@@ -123,6 +161,7 @@ public final class IsolatedJavaExecutor implements EvaluationExecutor {
             throw invalidSnapshot("Frozen suite manifest does not match");
         }
         var cases = new HashMap<String, List<IsolatedCases.Case>>();
+        var ids = new HashSet<String>();
         long bytes = 0;
         try {
             for (var suite : suites) {
@@ -132,6 +171,7 @@ public final class IsolatedJavaExecutor implements EvaluationExecutor {
                 var report = Base64.getDecoder().decode(encoded);
                 if (report.length > 4_000_000) throw new IOException("Report size");
                 var decoded = IsolatedCases.host(report, suite, method);
+                checkCaseIds(ids, decoded);
                 bytes += IsolatedCases.weight(decoded);
                 if (bytes > 32L * 1024 * 1024) throw new IOException("Request vector limit");
                 cases.put(suite.suiteId(), decoded);
@@ -146,7 +186,17 @@ public final class IsolatedJavaExecutor implements EvaluationExecutor {
         return new RequestValidationException(ValidationErrorCode.INVALID_REQUEST, message);
     }
 
+    /** Standalone ranking with a private single-slot admission (no other work shares it). */
     public SpeedRankingResult rank(SpeedRankingRequest ranking, Duration left) {
+        return rank(ranking, left, new ExecutionQueue(1, 0));
+    }
+
+    /**
+     * Compiling and rechecking programs use ordinary {@code lane} admission; each measured round is one
+     * exclusive admission, so it runs alone on the engine but never holds it between measurements.
+     */
+    public SpeedRankingResult rank(SpeedRankingRequest ranking, Duration left, ExecutionQueue lane) {
+        Objects.requireNonNull(lane, "lane");
         var request = ranking.reference().request();
         new SubmitRequestValidator().validate(request);
         requireMethods(request.testSuites());
@@ -154,30 +204,76 @@ public final class IsolatedJavaExecutor implements EvaluationExecutor {
         var hidden = request.testSuites().stream().filter(suite -> suite.visibility() == TestVisibility.HIDDEN).toList();
         var workload = hidden.isEmpty() ? request.testSuites() : hidden;
         var time = new State(left);
-        var sorted = Comparator.comparing(SubmissionFile::path);
-        var groups = new LinkedHashMap<List<SubmissionFile>, List<Long>>();
-        for (var entrant : ranking.entrants()) {
-            var files = entrant.files().stream().sorted(sorted).toList();
-            groups.computeIfAbsent(files, ignored -> new ArrayList<>()).add(entrant.submissionId());
-        }
+        var groups = rankingGroups(ranking);
+        var referenceNames = new java.util.HashMap<Long, String>();
+        SpeedRankingRequest.References.sampleIds(ranking.references())
+                .forEach((name, sampleId) -> referenceNames.put(sampleId, name));
         var programs = new LinkedHashMap<List<Long>, List<Prepared>>();
-        var reference = prepareRanking(request, time, frozen, workload);
+        var reference = lane.executeInternal(time.left(), ignored -> prepareRanking(request, time, frozen, workload));
         if (reference.isEmpty()) return SpeedRankingResult.unavailable(0, 0, "REFERENCE_FAILED");
         long archiveBytes = archiveBytes(reference);
-        var refFiles = request.submissionFiles().stream().sorted(sorted).toList();
+        var referenceHash = JavaSourceNormalizer.programHash(request.submissionFiles());
         for (var group : groups.entrySet()) {
-            var edits = group.getKey();
-            var solution = new SubmitRequest(request.submissionId(), request.taskVersionId(),
-                    request.language(), request.taskFiles(), edits, request.testSuites(), request.limits());
-            var prepared = edits.equals(refFiles) ? reference : prepareRanking(solution, time, frozen, workload);
+            var edits = group.getValue().files();
+            var solution = withFiles(request, edits);
+            var prepared = group.getKey().equals(referenceHash)
+                    ? reference : lane.executeInternal(time.left(),
+                            ignored -> prepareRanking(solution, time, frozen, workload));
             if (prepared.isEmpty()) return SpeedRankingResult.unavailable(0, 0, "SOLUTION_RECHECK_FAILED");
             if (prepared != reference) archiveBytes += archiveBytes(prepared);
             if (archiveBytes > 160L * 1024 * 1024) {
                 return SpeedRankingResult.unavailable(0, 0, "ARCHIVE_BUDGET_EXCEEDED");
             }
-            programs.put(List.copyOf(group.getValue()), prepared);
+            programs.put(List.copyOf(group.getValue().ids()), prepared);
         }
-        return rankPrepared(ranking.id(), time, request.limits(), reference, programs);
+        return rankPrepared(ranking.id(), time, request.limits(), reference, programs, referenceNames, lane);
+    }
+
+    /**
+     * Programs that differ only in comments or formatting (same normalized-source hash, same paths)
+     * are compiled and measured once, as one group; the first member's files are used. Additional
+     * references join under their negative sample ids.
+     */
+    static LinkedHashMap<String, RankingGroup> rankingGroups(SpeedRankingRequest ranking) {
+        var sorted = Comparator.comparing(SubmissionFile::path);
+        var groups = new LinkedHashMap<String, RankingGroup>();
+        for (var entrant : ranking.entrants()) {
+            var files = entrant.files().stream().sorted(sorted).toList();
+            groups.computeIfAbsent(JavaSourceNormalizer.programHash(files), ignored -> new RankingGroup(files))
+                    .ids().add(entrant.submissionId());
+        }
+        var sampleIds = SpeedRankingRequest.References.sampleIds(ranking.references());
+        ranking.references().forEach((name, files) -> {
+            var sortedFiles = files.stream().sorted(sorted).toList();
+            groups.computeIfAbsent(JavaSourceNormalizer.programHash(sortedFiles),
+                    ignored -> new RankingGroup(sortedFiles)).ids().add(sampleIds.get(name));
+        });
+        return groups;
+    }
+
+    public void verifyReferences(SpeedRankingRequest.ReferenceCheck check, Duration left) {
+        var request = check.reference().request();
+        new SubmitRequestValidator().validate(request);
+        requireMethods(request.testSuites());
+        var frozen = decodeSuites(request.testSuites(), check.reference().suites());
+        var state = new State(left);
+        if (check.references().isEmpty()) {
+            throw invalidSnapshot("An additional reference is required");
+        }
+        check.references().forEach((level, files) -> {
+            var solution = withFiles(request, files);
+            new SubmitRequestValidator().validate(solution);
+            var overlay = new SourceFileOverlay(new RunRequestValidator()).applySubmit(solution);
+            if (evaluate(request.testSuites(), overlay, request.limits(), new State(state.left()), false, frozen).status()
+                    != Verdict.ACCEPTED) {
+                throw invalidSnapshot("An additional reference did not pass the frozen tests");
+            }
+        });
+    }
+
+    private static SubmitRequest withFiles(SubmitRequest request, List<SubmissionFile> files) {
+        return new SubmitRequest(request.submissionId(), request.taskVersionId(), request.language(),
+                request.taskFiles(), files, request.testSuites(), request.limits());
     }
 
     private List<Prepared> prepareRanking(SubmitRequest request, State time,
@@ -196,15 +292,25 @@ public final class IsolatedJavaExecutor implements EvaluationExecutor {
     }
 
     private SpeedRankingResult rankPrepared(String id, State time, ExecutionLimits limits,
-            List<Prepared> reference, Map<List<Long>, List<Prepared>> programs) {
-        var random = new Random(UUID.fromString(id).getMostSignificantBits());
-        return SpeedRanking.benchmark(reference, programs, random, program -> {
-            var round = measureRound(program, limits, time);
-            return round.reason() == null ? round.cpu() : Double.NaN;
-        });
+            List<Prepared> reference, Map<List<Long>, List<Prepared>> programs, Map<Long, String> referenceNames,
+            ExecutionQueue lane) {
+        // Reproducible per job; 53 bits so the reported seed survives JSON numbers in JavaScript.
+        long seed = UUID.fromString(id).getMostSignificantBits() >>> 11;
+        // One exclusive admission per measured round: quiet while it runs, released right after it.
+        return SpeedRanking.benchmark(reference, programs, referenceNames, seed,
+                program -> lane.executeExclusive(time.left(), ignored -> {
+                    var round = measureRound(program, limits, time);
+                    return round.reason() == null ? round.cpu() : Double.NaN;
+                }));
     }
 
     private record Evaluation(Verdict status, List<TestResult> tests) {}
+
+    record RankingGroup(List<SubmissionFile> files, List<Long> ids) {
+        RankingGroup(List<SubmissionFile> files) {
+            this(files, new ArrayList<>());
+        }
+    }
 
     private record Prepared(
             TestSuite suite, JavaMethod method, List<IsolatedCases.Case> cases, byte[] archive) {}
@@ -215,6 +321,8 @@ public final class IsolatedJavaExecutor implements EvaluationExecutor {
     private static final class State {
         final long deadline;
         double buildCpu, buildWall, cpu, wall;
+        double hostBuildCpu, hostBuildWall;
+        boolean retriedHostCompilation;
         long memory;
         long vectorBytes, artifactBytes;
         final List<Prepared> repeats = new ArrayList<>();
@@ -256,22 +364,43 @@ public final class IsolatedJavaExecutor implements EvaluationExecutor {
                 resource("Cases.java")));
         var plan = new JavaSuitePlan(suite.suiteId(), execution.mainClass(), host,
                 suite.cases().stream().map(TestCaseDefinition::testId).toList());
-        var generated = execute(archives.isolated(plan, buildCpu(state), buildWall(state), null),
-                new ExecutionLimits(2000, 5000, limits.memoryLimitBytes()), state, true);
-        try {
-            if (verdict(generated.engine()) != Verdict.ACCEPTED || !available(generated.report())) {
-                throw invalidSnapshot("INVALID_ISOLATED_HOST_TESTS");
+        while (true) {
+            int hostCpuBudget = state.retriedHostCompilation ? 30_000 : 20_000;
+            int hostWallBudget = state.retriedHostCompilation ? 60_000 : 40_000;
+            if (hostCpuBudget - state.hostBuildCpu < 1 || hostWallBudget - state.hostBuildWall < 1) {
+                throw new HostCompilationTimeoutException();
             }
-            return generated.report().content();
-        } finally {
-            delete(generated.token(), state);
+            int compileCpu = budget(Math.min(10_000, hostCpuBudget - state.hostBuildCpu));
+            int compileWall = budget(Math.min(20_000, hostWallBudget - state.hostBuildWall));
+            var generated = execute(archives.isolated(plan, compileCpu, compileWall, null),
+                    new ExecutionLimits(2000, 5000, limits.memoryLimitBytes()), state, true);
+            try {
+                if (verdict(generated.engine()) == Verdict.ACCEPTED && available(generated.report())) {
+                    return generated.report().content();
+                }
+                if (generated.engine().status() != Judge0Status.COMPILATION_ERROR
+                        || !hostCompilerTimedOut(generated, state)) {
+                    throw invalidSnapshot("INVALID_ISOLATED_HOST_TESTS");
+                }
+                if (state.retriedHostCompilation) throw new HostCompilationTimeoutException();
+                state.retriedHostCompilation = true;
+            } finally {
+                delete(generated.token(), state);
+            }
         }
+    }
+
+    private boolean hostCompilerTimedOut(Execution generated, State state) {
+        var compilerResult = client.awaitResult(generated.token(), state.left());
+        return generated.token().equals(compilerResult.token()) && compilerResult.compileOutput() != null
+                && COMPILER_TIMEOUT.equals(compilerResult.compileOutput().strip());
     }
 
     private Evaluation evaluate(List<TestSuite> suites, List<PreparedSourceFile> files,
             ExecutionLimits limits, State state, boolean capture,
             Map<String, List<IsolatedCases.Case>> frozen) {
         var results = new ArrayList<TestResult>();
+        var ids = new HashSet<String>();
         Verdict overall = Verdict.ACCEPTED;
         for (var suite : suites) {
             JavaMethodExecution execution = (JavaMethodExecution) suite.execution();
@@ -285,6 +414,11 @@ public final class IsolatedJavaExecutor implements EvaluationExecutor {
                 } catch (IOException failure) {
                     throw invalidSnapshot("INVALID_ISOLATED_HOST_TESTS");
                 }
+            }
+            try {
+                checkCaseIds(ids, cases);
+            } catch (IOException failure) {
+                throw invalidSnapshot("INVALID_ISOLATED_HOST_TESTS");
             }
             var participant =
                     new ArrayList<>(
@@ -314,7 +448,7 @@ public final class IsolatedJavaExecutor implements EvaluationExecutor {
             int cpu = (int) Math.floor(limits.cpuTimeMs() - state.cpu);
             int wall = (int) Math.floor(limits.wallTimeMs() - state.wall);
             if (cpu < 1 || wall < 1) {
-                results.addAll(notRun(suite));
+                results.addAll(notRun(suite, cases));
                 overall = SuiteEvaluation.higherPriority(overall, Verdict.TIME_LIMIT_EXCEEDED);
                 continue;
             }
@@ -329,7 +463,7 @@ public final class IsolatedJavaExecutor implements EvaluationExecutor {
                                     Math.min(cpu, wall), wall, limits.memoryLimitBytes()),
                             state);
             Verdict verdict = verdict(run.engine());
-            List<TestResult> tests = notRun(suite);
+            List<TestResult> tests = notRun(suite, cases);
             try {
                 if (verdict == Verdict.ACCEPTED) {
                     if (!available(run.report())) verdict = Verdict.EXECUTION_ERROR;
@@ -463,8 +597,13 @@ public final class IsolatedJavaExecutor implements EvaluationExecutor {
             if (!token.equals(engine.token())
                     || !engine.status().finished()
                     || report.compilation() == null) throw new ExecutionUnavailableException();
-            state.buildCpu += report.compilation().cpuTimeMs();
-            state.buildWall += report.compilation().wallTimeMs();
+            if (hostGenerator) {
+                state.hostBuildCpu += report.compilation().cpuTimeMs();
+                state.hostBuildWall += report.compilation().wallTimeMs();
+            } else {
+                state.buildCpu += report.compilation().cpuTimeMs();
+                state.buildWall += report.compilation().wallTimeMs();
+            }
             // Cleanup receipt is outside both sandboxes. A terminal engine state alone is
             // insufficient.
             try {
@@ -518,12 +657,18 @@ public final class IsolatedJavaExecutor implements EvaluationExecutor {
         };
     }
 
-    private static List<TestResult> notRun(TestSuite suite) {
-        return suite.cases().stream()
+    private static void checkCaseIds(Set<String> ids, List<IsolatedCases.Case> cases) throws IOException {
+        for (var test : cases) {
+            if (!ids.add(test.id()) || ids.size() > 200) throw new IOException("Invalid aggregate case manifest");
+        }
+    }
+
+    private static List<TestResult> notRun(TestSuite suite, List<IsolatedCases.Case> cases) {
+        return cases.stream()
                 .map(
                         c ->
                                 new TestResult(
-                                        c.testId(),
+                                        c.id(),
                                         suite.suiteId(),
                                         suite.visibility(),
                                         TestVerdict.NOT_RUN,

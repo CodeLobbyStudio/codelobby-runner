@@ -1,5 +1,6 @@
 package pl.codelobby.runner.core;
 
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.util.ArrayList;
@@ -12,6 +13,7 @@ import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.ScheduledThreadPoolExecutor;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
@@ -155,7 +157,8 @@ class AsyncSubmitCoordinatorTests {
         });
         await(runEntered);
         coordinator.submit(request("job"));
-        time.set(Duration.ofSeconds(180).toNanos());
+        // A queued grading job may outwait its run budget; only the queue limit expires it.
+        time.set(SubmitAdmission.QUEUE_WAIT.toNanos());
         deadlines.expireAll();
         var failed = awaitState("job", JobState.FAILED);
         assertThat(failed.startedAt()).isNull();
@@ -348,6 +351,90 @@ class AsyncSubmitCoordinatorTests {
         assertThat(peak).hasValue(2);
         assertThat(active).hasValue(0);
         assertThat(deadlines.getQueue()).isEmpty();
+    }
+
+    /** The wrong-answer example with every verdict turned into a time-limit one. */
+    private EvaluationResult timeLimit() throws Exception {
+        var text = Files.readString(Path.of("docs/api/examples/job-wrong-answer.json"))
+                .replace("WRONG_ANSWER", "TIME_LIMIT_EXCEEDED");
+        return mapper.readValue(text, EvaluationJob.class).result();
+    }
+
+    /** The accepted example, but it used more CPU than the request's 2000 ms limit. */
+    private EvaluationResult acceptedOverTheLimit() throws Exception {
+        var text = Files.readString(Path.of("docs/api/examples/job-finished.json"))
+                .replaceFirst("\"sandboxCpuTimeMs\": 180.0", "\"sandboxCpuTimeMs\": 2600.0");
+        return mapper.readValue(text, EvaluationJob.class).result();
+    }
+
+    /** An executor that answers in turn and records each call's limit scale and whether it ran alone. */
+    private static final class Scripted implements EvaluationExecutor {
+        final List<Double> scales = new CopyOnWriteArrayList<>();
+        final List<Boolean> alone = new CopyOnWriteArrayList<>();
+        private final ExecutionQueue queue;
+        private final List<EvaluationResult> answers;
+
+        Scripted(ExecutionQueue queue, EvaluationResult... answers) {
+            this.queue = queue;
+            this.answers = List.of(answers);
+        }
+
+        @Override
+        public EvaluationResult evaluate(SubmitRequest request, Duration remainingBudget) {
+            return evaluate(request, remainingBudget, 1);
+        }
+
+        @Override
+        public EvaluationResult evaluate(SubmitRequest request, Duration remainingBudget, double limitScale) {
+            scales.add(limitScale);
+            alone.add(queue.snapshot().running() == 1);
+            return answers.get(Math.min(scales.size(), answers.size()) - 1);
+        }
+    }
+
+    @Test
+    void aBusyEngineGradesWithDoubledLimitsAndATimeLimitThereStandsWithoutASecondRun() throws Exception {
+        var busy = new ExecutionQueue(2, 2, time::get);
+        var scripted = new Scripted(busy, timeLimit());
+        coordinator = new AsyncSubmitCoordinator(store, busy, scripted, workers, deadlines);
+        coordinator.submit(request("job"));
+        var finished = awaitState("job", JobState.FINISHED);
+        assertThat(scripted.scales).containsExactly(AsyncSubmitCoordinator.BUSY_LIMIT_SCALE);
+        assertThat(finished.result().status()).isEqualTo(Verdict.TIME_LIMIT_EXCEEDED);
+        assertThat(coordinator.capacity().samples()).isEqualTo(1);
+    }
+
+    @Test
+    void aTimeBetweenTheLimitAndDoubleIsRepeatedAloneWithTheExactLimit() throws Exception {
+        var busy = new ExecutionQueue(2, 2, time::get);
+        var scripted = new Scripted(busy, acceptedOverTheLimit(), timeLimit());
+        coordinator = new AsyncSubmitCoordinator(store, busy, scripted, workers, deadlines);
+        coordinator.submit(request("job"));
+        var finished = awaitState("job", JobState.FINISHED);
+        assertThat(scripted.scales).containsExactly(AsyncSubmitCoordinator.BUSY_LIMIT_SCALE, 1.0);
+        assertThat(scripted.alone.get(1)).isTrue();
+        // Alone, with the task's own limit, it did not fit: that verdict counts.
+        assertThat(finished.result().status()).isEqualTo(Verdict.TIME_LIMIT_EXCEEDED);
+    }
+
+    @Test
+    void aTimeWithinTheLimitIsFinalAtOnce() throws Exception {
+        var busy = new ExecutionQueue(2, 2, time::get);
+        var scripted = new Scripted(busy, result("job-finished.json"));
+        coordinator = new AsyncSubmitCoordinator(store, busy, scripted, workers, deadlines);
+        coordinator.submit(request("job"));
+        var finished = awaitState("job", JobState.FINISHED);
+        assertThat(scripted.scales).containsExactly(AsyncSubmitCoordinator.BUSY_LIMIT_SCALE);
+        assertThat(finished.result().status()).isEqualTo(Verdict.ACCEPTED);
+    }
+
+    @Test
+    void aSingleSlotEngineIsAlreadyQuietSoItGradesWithTheExactLimitOnce() throws Exception {
+        var scripted = new Scripted(queue, acceptedOverTheLimit());
+        coordinator = create(scripted);
+        coordinator.submit(request("job"));
+        awaitState("job", JobState.FINISHED);
+        assertThat(scripted.scales).containsExactly(1.0);
     }
 
     private AsyncSubmitCoordinator create(EvaluationExecutor evaluator) {

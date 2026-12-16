@@ -16,10 +16,17 @@ public record Judge0Submission(String sourceCode, String stdin, ExecutionLimits 
         validateLimits(limits);
     }
 
+    /**
+     * Twice the task maximum (2 s CPU, 5 s wall): grading on a busy engine doubles the limits. Keep equal
+     * to Judge0's MAX_CPU_TIME_LIMIT and MAX_WALL_TIME_LIMIT (dev/judge0/judge0.conf.example).
+     */
+    static final int MAX_CPU_MS = 4000;
+    static final int MAX_WALL_MS = 10000;
+
     static void validateLimits(ExecutionLimits limits) {
         if (limits == null
-                || limits.cpuTimeMs() < 1 || limits.cpuTimeMs() > 2000
-                || limits.wallTimeMs() < limits.cpuTimeMs() || limits.wallTimeMs() > 5000
+                || limits.cpuTimeMs() < 1 || limits.cpuTimeMs() > MAX_CPU_MS
+                || limits.wallTimeMs() < limits.cpuTimeMs() || limits.wallTimeMs() > MAX_WALL_MS
                 || limits.memoryLimitBytes() < 16000000L || limits.memoryLimitBytes() > 128000000L) {
             throw new IllegalArgumentException("Invalid Judge0 submission");
         }

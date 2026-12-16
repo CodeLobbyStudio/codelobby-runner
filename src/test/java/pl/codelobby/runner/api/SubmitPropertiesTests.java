@@ -36,9 +36,9 @@ class SubmitPropertiesTests {
     @Test
     void enabledSubmitRequiresAPrivateKeyAndSecretsAreNotRendered() {
         context.withPropertyValues("runner.submit.enabled=true").run(application -> assertThat(application).hasFailed());
-        assertThatThrownBy(() -> new SubmitProperties(true, "short"))
+        assertThatThrownBy(() -> new SubmitProperties(true, "short", false))
                 .isInstanceOf(IllegalArgumentException.class).hasMessageNotContaining("short");
-        assertThat(new SubmitProperties(true, "secret-" + "x".repeat(40)).toString()).doesNotContain("secret-");
+        assertThat(new SubmitProperties(true, "secret-" + "x".repeat(40), false).toString()).doesNotContain("secret-");
     }
 
     @Test

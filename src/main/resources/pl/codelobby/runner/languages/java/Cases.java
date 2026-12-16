@@ -34,6 +34,12 @@ public final class Cases implements AutoCloseable {
         Wire.write(out, expected);
     }
 
+    /** Treats an array of references, including a matrix, as a single method argument. */
+    public void equalOne(String id, Object expected, Object argument) throws IOException {
+        equal(id, expected, new Object[] {argument});
+    }
+
+    @Override
     public void close() throws IOException {
         out.writeUTF("");
         out.close();

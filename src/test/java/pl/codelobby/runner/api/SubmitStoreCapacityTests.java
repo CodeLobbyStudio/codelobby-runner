@@ -1,6 +1,7 @@
 package pl.codelobby.runner.api;
 
 import java.net.URI;
+import pl.codelobby.runner.core.InMemoryEvaluationJobStore;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
@@ -32,7 +33,7 @@ class SubmitStoreCapacityTests {
     void rejectsStorageOverflowButStillReplaysExistingJobsAndReportsConflicts() throws Exception {
         var mapper = JsonMapper.builder().build();
         var original = mapper.readValue(Path.of("docs/api/examples/submit-request.json").toFile(), SubmitRequest.class);
-        for (int index = 0; index < 100; index++) {
+        for (int index = 0; index < InMemoryEvaluationJobStore.MAX_JOBS; index++) {
             var request = new SubmitRequest("stored-" + index, original.taskVersionId(), original.language(),
                     original.taskFiles(), original.submissionFiles(), original.testSuites(), original.limits());
             jobs.register(request);

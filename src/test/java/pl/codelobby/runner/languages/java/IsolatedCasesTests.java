@@ -111,6 +111,30 @@ class IsolatedCasesTests {
     }
 
     @Test
+    void discoversCaseIdsFromHostOutputInOrderAndRejectsDuplicateOrEmptySuites() throws Exception {
+        var generated = new TestSuite("s", TestVisibility.HIDDEN, suite.testFilePaths(), suite.execution(), List.of());
+        assertEquals(List.of("case-1", "case-2"), IsolatedCases.host(hostReport("case-1", "case-2"), generated, method)
+                .stream().map(IsolatedCases.Case::id).toList());
+        assertThrows(IOException.class, () -> IsolatedCases.host(hostReport("case-1", "case-1"), generated, method));
+        assertThrows(IOException.class, () -> IsolatedCases.host(hostReport(), generated, method));
+    }
+
+    private byte[] hostReport(String... ids) throws IOException {
+        var bytes = new ByteArrayOutputStream();
+        try (var out = new DataOutputStream(new GZIPOutputStream(bytes))) {
+            out.writeUTF("CL-TESTS-1");
+            for (String id : ids) {
+                out.writeUTF(id);
+                out.writeInt(1);
+                Wire.write(out, "argument");
+                Wire.write(out, "expected");
+            }
+            out.writeUTF("");
+        }
+        return bytes.toByteArray();
+    }
+
+    @Test
     void legacySharedSandboxProfilesFailClosed() {
         var legacy =
                 new TestSuite(
@@ -122,6 +146,32 @@ class IsolatedCasesTests {
         assertThrows(
                 pl.codelobby.runner.core.RequestValidationException.class,
                 () -> IsolatedJavaExecutor.requireMethods(List.of(legacy)));
+    }
+
+    @Test
+    void carriesAMatrixAndComparesMapsWithNestedValues() throws Exception {
+        var method = new JavaMethod("Solution", "group", List.of("int[][]"), "HashMap");
+        var suite = new TestSuite("s", TestVisibility.HIDDEN, List.of("tests/HiddenTests.java"),
+                new JavaMethodExecution("HiddenTests", method), List.of(new TestCaseDefinition("matrix")));
+        var matrix = new int[][] {{1, 2}, {}, {3}};
+        var expected = new HashMap<>(Map.of("rows", List.of(matrix, new int[][] {{4}})));
+        var bytes = new ByteArrayOutputStream();
+        try (var out = new DataOutputStream(new GZIPOutputStream(bytes))) {
+            out.writeUTF("CL-TESTS-1");
+            out.writeUTF("matrix");
+            out.writeInt(1);
+            Wire.write(out, matrix);
+            Wire.write(out, expected);
+            out.writeUTF("");
+        }
+        var cases = IsolatedCases.host(bytes.toByteArray(), suite, method);
+        assertTrue(Arrays.deepEquals(matrix, (int[][]) cases.getFirst().arguments().getFirst()));
+        var equal = new LinkedHashMap<>(Map.of("rows", List.of(new int[][] {{1, 2}, {}, {3}}, new int[][] {{4}})));
+        assertEquals(TestVerdict.ACCEPTED,
+                IsolatedCases.compare(output(equal), suite, method, cases).getFirst().status());
+        equal.put("rows", List.of(new int[][] {{9}}, new int[][] {{4}}));
+        assertEquals(TestVerdict.WRONG_ANSWER,
+                IsolatedCases.compare(output(equal), suite, method, cases).getFirst().status());
     }
 
     private byte[] output(Object value) throws Exception {

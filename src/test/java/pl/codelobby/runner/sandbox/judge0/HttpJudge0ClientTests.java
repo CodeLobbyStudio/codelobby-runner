@@ -336,6 +336,52 @@ class HttpJudge0ClientTests {
         }
     }
 
+    @Test
+    void sendsTheConfiguredJudge0CredentialExactlyOnceOnEveryRequest() {
+        var seen = new java.util.concurrent.ConcurrentLinkedQueue<String>();
+        response = exchange -> {
+            String path = exchange.getRequestURI().getPath();
+            seen.add(exchange.getRequestMethod() + " " + path + " "
+                    + exchange.getRequestHeaders().get(HttpJudge0Client.AUTHN_HEADER));
+            if (path.equals("/submissions")) {
+                reply(exchange, 201, "application/json", TOKEN_JSON);
+            } else if (path.startsWith("/submissions/")) {
+                reply(exchange, 200, "application/json", "{\"token\":\"" + TOKEN + "\",\"status\":{\"id\":3}}");
+            } else {
+                reply(exchange, 200, "application/json", "{\"state\":\"MISSING\"}");
+            }
+        };
+        var base = properties(Duration.ofSeconds(2));
+        var client = new HttpJudge0Client(http, new Judge0Properties(origin, 1001, base.connectTimeout(),
+                base.requestTimeout(), base.pollInterval(), base.resultTimeout(), "judge0-authn_Token.123", null));
+
+        var token = client.submitJava(submission());
+        client.submitHostProject(new byte[] {1}, new ExecutionLimits(2000, 5000, 128000000), Duration.ofSeconds(2));
+        client.awaitResult(token);
+        client.awaitResultMetadata(token, Duration.ofSeconds(2));
+        client.getSuiteReport(token);
+
+        assertThat(seen).hasSize(5).allSatisfy(line -> assertThat(line).endsWith(" [judge0-authn_Token.123]"));
+    }
+
+    @Test
+    void sendsNoCredentialHeaderWhenTheTokenIsBlank() {
+        var seen = new java.util.concurrent.ConcurrentLinkedQueue<Boolean>();
+        response = exchange -> {
+            seen.add(exchange.getRequestHeaders().containsKey(HttpJudge0Client.AUTHN_HEADER));
+            reply(exchange, 201, "application/json", TOKEN_JSON);
+        };
+        var base = properties(Duration.ofSeconds(2));
+        var blank = new Judge0Properties(origin, 1001, base.connectTimeout(), base.requestTimeout(),
+                base.pollInterval(), base.resultTimeout(), "  ", null);
+
+        new HttpJudge0Client(http, blank).submitJava(submission());
+        client(Duration.ofSeconds(2)).submitJava(submission());
+
+        assertThat(blank.authenticated()).isFalse();
+        assertThat(seen).containsExactly(false, false);
+    }
+
     private HttpJudge0Client client(Duration timeout) {
         return new HttpJudge0Client(http, properties(timeout));
     }

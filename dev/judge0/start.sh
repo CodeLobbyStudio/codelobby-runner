@@ -2,7 +2,7 @@
 # Start the prebuilt local environment. Secrets are generated once and never printed.
 set -euo pipefail
 cd "$(dirname "$0")"
-image=ghcr.io/ptrthdr/codelobby-judge0@sha256:949f9e34c0797c3c4b5036f024e7ce9b02932b6f64b337391b5d6369f737b641
+image=ghcr.io/ptrthdr/codelobby-judge0@sha256:caa3ba7afcfa35f784f0b9b9d46f8da03547e5ce4f0b76894081632de2e02f9e
 case "$(uname -s)" in
   MINGW*|MSYS*|CYGWIN*)
     echo 'Run this script inside a WSL2 Linux distribution, not Git Bash or PowerShell.' >&2

@@ -42,10 +42,12 @@ COPY image/java-artifact-capture.rb /api/config/initializers/zzzz_codelobby_java
 COPY image/java-artifact-endpoint.rb /api/config/initializers/codelobby_java_artifact_endpoint.rb
 COPY image/java-artifacts.rb /usr/local/lib/codelobby/java-artifacts.rb
 COPY image/compilation-budget.rb /api/config/initializers/zz_codelobby_compilation_budget.rb
-COPY image/read-suite-report.rb image/java-with-budget.sh /usr/local/bin/
+COPY image/bounded-workspace.rb /api/config/initializers/codelobby_bounded_workspace.rb
+COPY image/read-suite-report.rb image/java-with-budget.sh image/start-grading-workers.sh /usr/local/bin/
 COPY image/isolate-with-workspace.sh /opt/codelobby-bin/isolate
-RUN chmod 0755 /usr/local/bin/read-suite-report.rb /usr/local/bin/java-with-budget.sh /opt/codelobby-bin/isolate
+RUN chmod 0755 /usr/local/bin/read-suite-report.rb /usr/local/bin/java-with-budget.sh \
+    /usr/local/bin/start-grading-workers.sh /opt/codelobby-bin/isolate
 LABEL org.opencontainers.image.title="CodeLobby Judge0 with Java Submit" \
-      org.opencontainers.image.version="1.2.0"
+      org.opencontainers.image.version="1.3.0"
 USER judge0
 CMD ["/bin/bash", "/usr/local/bin/start-without-env-log.sh", "server"]

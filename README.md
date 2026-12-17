@@ -544,7 +544,7 @@ for admission, waiting and failure quarantine. Future execution operations must 
 the same instance rather than create independent queues. Run uses synchronous waiting. Submit can reserve capacity before asynchronous
 dispatch. Both share this process-local queue and its failure quarantine.
 
-By default, two Runs execute at a time and up to ten wait in FIFO order with the pinned Judge0 1.2.0 image. The 60-second deadline
+By default, two Runs execute at a time and up to sixteen wait with the pinned Judge0 1.3.0 image. The 60-second deadline
 includes queue waiting, compilation, evaluation and engine communication. A full
 queue returns 429 QUEUE_CAPACITY_EXCEEDED. Engine unavailability returns
 503 EXECUTION_UNAVAILABLE. An operation or engine communication timeout returns
@@ -570,7 +570,7 @@ out-of-range and unknown `runner.execution` settings prevent startup.
 This range prevents invalid semaphore capacity and is not a verified deployment
 sizing recommendation. A larger queue does not increase throughput or the number
 of active executions. Waiting still counts towards the 60-second Run and 180-second Submit deadlines.
-Choose capacity using measured execution times and available resources. Judge0 image 1.2.0 supports two processes in one worker container. Fresh configuration defaults to `COUNT=2` and `RUNNER_EXECUTION_MAX_ACTIVE=2`. Existing private `judge0.conf` files are preserved, so update their `COUNT` setting to `2` before using the default two-slot runner. For serial operation, explicitly set both limits to `1`. A communication failure still quarantines new work globally, while operations already active are allowed to finish. Do not start multiple worker containers or multiple runner instances with this local-only queue. The supported active limit is `1` to `8`.
+Choose capacity using measured execution times and available resources. Judge0 image 1.3.0 accepts one to eight processes in one worker container. More than two requires the grading worker overlay and suitable physical CPU allocation. Fresh configuration defaults to `COUNT=2` and `RUNNER_EXECUTION_MAX_ACTIVE=2`. Existing private `judge0.conf` files are preserved, so update their `COUNT` setting to `2` before using the default two-slot runner. For serial operation, explicitly set both limits to `1`. A communication failure still quarantines new work globally, while operations already active are allowed to finish. Do not start multiple worker containers or multiple runner instances with this local-only queue. The supported active limit is `1` to `8`.
 
 An unconfirmed execution or cleanup failure quarantines the pipeline. Further Runs
 receive 503. To recover locally, stop or restart the Judge0 workers and verify

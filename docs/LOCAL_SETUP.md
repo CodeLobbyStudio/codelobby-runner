@@ -344,9 +344,22 @@ Local layers were cached, so this was not a cold installation test. No credentia
 were written into the image or repository.
 
 
+### Published 1.3.0 configuration update (2026-12-17)
+
+Normal startup now selects the published 1.3.0 image at
+`sha256:caa3ba7afcfa35f784f0b9b9d46f8da03547e5ce4f0b76894081632de2e02f9e`. It retains the existing runtime and packages the updated worker
+count adapter, compiler launcher and grading-worker startup script.
+
+No new execution tests were run for this image. The 1.2.0 results below are
+historical and do not qualify the new release. Existing private configurations
+need `MAX_CPU_TIME_LIMIT=4` and `MAX_WALL_TIME_LIMIT=10` for the runner's updated
+grading policy. Keep `COUNT` aligned with `RUNNER_EXECUTION_MAX_ACTIVE`, then
+recreate the server and workers. No database or worker-state volumes need removal.
+See [the image release notes](../dev/judge0/README.md#published-130-image).
+
 ### Published 1.2.0 verification
 
-The published digest above was fetched with an empty Docker authentication
+The 1.2.0 digest recorded in its release preparation section was fetched with an empty Docker authentication
 configuration, using existing local layer caches. A fresh foreground runner on
 port 18081 was then started through `dev/start-runner.sh`, using the published
 pinned image on both engine services. Inspection confirmed no source-code adapter
@@ -509,7 +522,7 @@ requests, not fixed task signatures. Use your own authoritative task data.
 
 Use all required fields. Strict parsing rejects unknown/missing/null fields and
 inappropriate types. The response contractVersion remains `1.0.0-draft.2`, it is
-not the image version `1.2.0`. See the [contract](api/CONTRACT.md) and
+not the image version `1.3.0`. See the [contract](api/CONTRACT.md) and
 [OpenAPI schema](api/openapi.yaml) for the full shapes and cross-field rules.
 
 ### Status, retry and error handling

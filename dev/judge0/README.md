@@ -1,6 +1,6 @@
 # Local Judge0 development environment
 
-Owned by codelobby-runner. The default Compose configuration uses the prebuilt image `ghcr.io/ptrthdr/codelobby-judge0:1.2.0` on the maintainer's personal GitHub Container Registry account. The image is independent of the organization repository. Its immutable manifest digest is pinned in `compose.yaml` and `start.sh`.
+Owned by codelobby-runner. The default Compose configuration uses the prebuilt image `ghcr.io/ptrthdr/codelobby-judge0:1.3.0` on the maintainer's personal GitHub Container Registry account. The image is independent of the organization repository. Its immutable manifest digest is pinned in `compose.yaml` and `start.sh`.
 
 The image provides Java 21, Python 3.12 and C++17, including the local workspace, OOM and compilation-budget adapters. Normal startup downloads it automatically. No image archive or local image build is required.
 
@@ -12,6 +12,29 @@ C++/Python Run are not implemented.
 
 See [local setup for macOS, Linux and Windows/WSL2](../../docs/LOCAL_SETUP.md) for the full
 start-to-Run procedure, requirements and verification status.
+
+## Published 1.3.0 image
+
+Published on 2026-12-17, pinned as:
+
+```text
+ghcr.io/ptrthdr/codelobby-judge0@sha256:caa3ba7afcfa35f784f0b9b9d46f8da03547e5ce4f0b76894081632de2e02f9e
+```
+
+This release keeps the 1.2.0 runtime and language versions. It packages the updated
+workspace adapter accepting `COUNT` from 1 to 8, the compiler-only C1 JVM settings,
+and `start-grading-workers.sh`. Default startup still uses two workers. More than
+two requires the grading worker overlay and physical CPU allocation described in
+`judge0.conf.example`.
+
+Existing private configurations are preserved. For the runner's shared-engine
+grading policy, set `MAX_CPU_TIME_LIMIT=4` and `MAX_WALL_TIME_LIMIT=10` before
+recreating server and workers. Task limits remain at most 2 CPU seconds and 5 wall
+seconds. The previous 1.2.0 image remains available at
+`sha256:949f9e34c0797c3c4b5036f024e7ce9b02932b6f64b337391b5d6369f737b641`.
+
+Publication and the digest were verified. No execution tests were run for 1.3.0.
+Earlier execution results below describe their recorded older images.
 
 ## Start
 
@@ -88,7 +111,7 @@ report evaluation and request-level result aggregation. Evaluation and compilati
 request-wide budgets. Communications use the remaining portion of the 60-second Run deadline.
 Compiler diagnostics are omitted from the aggregate response because they can include host
 test source. The default Spring configuration connects this executor to POST /internal/v1/runs.
-By default, the HTTP adapter admits two active operations with the pinned 1.2.0 image and fresh `COUNT=2` configuration. Busy requests receive 429. If an infrastructure
+By default, the HTTP adapter admits two active operations with the pinned 1.3.0 image and fresh `COUNT=2` configuration. Up to 16 operations per admission class can wait before capacity rejection (429). If an infrastructure
 failure leaves execution or cleanup unconfirmed, admission stays quarantined.
 Recover locally by stopping or restarting Judge0 workers, verifying readiness,
 and restarting Runner.
@@ -219,7 +242,7 @@ classes, supports class-only replay and supplies an explicit Java session for
 all benchmark rounds. It is disabled by default. The runner can register the real
 Submit service and HTTP routes with `RUNNER_SUBMIT_ENABLED=true` and
 `RUNNER_JUDGE0_ARTIFACT_KEY` set to the overlay's `CODELOBBY_ARTIFACT_KEY`.
-The source overlay is retained for adapter development. Normal 1.2.0 startup
+The source overlay is retained for adapter development. Normal 1.3.0 startup
 already includes these adapters and does not use this overlay.
 
 After starting the normal local environment, enable the extra worker overlay from
@@ -380,7 +403,7 @@ CODELOBBY_TEST_SUBMIT_HTTP=true \
   ./mvnw -B -ntp -Dtest=SubmitEndpointIntegrationTests test
 ```
 
-Packaged 1.2.0 startup is described below. Further real expiry verification remains separate work.
+Packaged 1.3.0 startup is described below. Further real expiry verification remains separate work.
 
 
 ## Optional real Run and Submit concurrency probe
@@ -447,7 +470,7 @@ The `submit-runtime` Dockerfile target includes the Run report adapters, compile
 Java artifact capture, private artifact endpoint and cleanup receipts. It needs no
 source-code bind mounts. Capture is still opt-in through
 `CODELOBBY_CAPTURE_JAVA_ARTIFACTS=true`, and the server requires the separate private
-artifact key. No key is built into the image. The 1.2.0 release uses this packaged target for normal startup. The candidate
+artifact key. No key is built into the image. The 1.3.0 release uses this packaged target for normal startup. The candidate
 procedure below remains available for local development.
 
 For a local adapter-only build, reuse the verified pinned 1.1.0 runtime rather
@@ -505,14 +528,14 @@ docker compose --env-file judge0.conf -f compose.yaml -f compose.reports.yaml \
 ```
 
 This recreates the services from the existing pinned image and preserves volumes.
-Do not remove volumes to switch images. Normal startup uses the pinned 1.2.0 release. To deliberately roll back to 1.1.0,
+Do not remove volumes to switch images. Normal startup uses the pinned 1.3.0 release. To deliberately roll back to 1.1.0,
 use an explicit override with its recorded pinned digest. Do not rely on the
 current compose.yaml selecting an older image.
 
 
-## Packaged 1.2.0 startup and private keys
+## Packaged 1.3.0 startup and private keys
 
-Normal startup selects the pinned 1.2.0 image with built-in adapters using
+Normal startup selects the pinned 1.3.0 image with built-in adapters using
 `compose.yaml` and `compose.submit.yaml`. No source-code overlay is applied.
 `./start.sh` creates or reuses a private artifact key next to the selected config
 file (`judge0.conf.artifact-key` by default), validates it and provides it only to
@@ -540,5 +563,5 @@ docker compose --env-file judge0.conf -f compose.yaml -f compose.reports.yaml \
   -f compose.previous.yaml up -d --wait --wait-timeout 180 server workers
 ```
 
-The next normal `./start.sh` returns to 1.2.0. Do not enable Submit against this
+The next normal `./start.sh` returns to 1.3.0. Do not enable Submit against this
 older Run-only profile. Neither rollback nor normal startup removes volumes.
